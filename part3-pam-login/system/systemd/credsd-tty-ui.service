@@ -1,0 +1,15 @@
+[Unit]
+Description=credentialsd text prompt on tty8 (part 3 stand-in for part 1)
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=xyz.iinuwa.credentialsd.UiControl
+Environment=CREDSD_TTY=/dev/tty8
+Environment=CREDSD_UI_TIMEOUT=40
+ExecStart=/usr/bin/python3 -I /usr/local/lib/credsd-pam/credsd_tty_ui.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
