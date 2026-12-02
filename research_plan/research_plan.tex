@@ -1,24 +1,25 @@
 \documentclass[letterpaper,twocolumn,10pt]{article}
 \usepackage{usenix2019_v3}
 
+% to be able to draw some self-contained figs
+\usepackage{tikz}
+\usepackage{amsmath}
+
 %-------------------------------------------------------------------------------
 \begin{document}
 %-------------------------------------------------------------------------------
-
-%don't want date printed
-\date{}
 
 % make title bold and 14 pt font (Latex default is non-bold, 16 pt)
 \title{\Large \bf Research Plan}
 
 \author{
+  {\rm Rakib Ahsan}\\
+  Purdue University
+  \and
   {\rm Aayuman Ghangurde}\\
   Purdue University
   \and
   {\rm Sai Palaparthi}\\
-  Purdue University
-  \and
-  {\rm Rakib Ahsan}\\
   Purdue University
   \and
   {\rm Zeke Ulrich}\\
@@ -27,47 +28,269 @@
 
 \maketitle
 
-%-------------------------------------------------------------------------------
 \section{Problem Statement}
-%-------------------------------------------------------------------------------
-% Clearly describe the problem (one paragraph). 
-% You should motivate the problem and
-% specify why it is important.
+% TODO: Make into 1 paragraph
 
+% - Linux is lagging behind other mainstream operating systems when it comes to hardware backed authentication. It lacks a capability comparable to Windows Hello or Apple Touch ID,
+% forcing users to rely on physical security keys or accept less secure software-based 
+% password managers. This is despite most distributions already having the prerequisites
+% for such a capability; {list of stuff like FIDO2.0 support \& PAM \& TPM2.0}
+% - An attacker can make changes to the Linux kernel without the user knowing because Linux does not validate itself on boot. 
+% - Lack of hardware backed rate-limiting for user authentication
 
+% paragraph:
+Linux lacks native support for binding user credentials to hardware. Windows Hello and Apple Touch ID allow a PIN to unlock keys that never leave a Trusted Platform Module (TPM), with built-in rate limiting for PIN guesses. Linux users are forced to rely on external security tokens or software password managers whose secrets reside on disk and can be accessed by an attacker who compromises the running system. This omission is inexcusable, especially when most distributions already have the requisite components: TPM support, Pluggable Authentication Modules (PAM) and Fast IDentity Online 2 (FIDO2) over DBus. We design and evaluate a Linux authenticator that keeps passkey signing keys in the TPM, protected by a PIN and a hardware-enforced lockout policy. The principal contributions are highlighted below:
 
-%-------------------------------------------------------------------------------
+\begin{itemize}
+    \item We propose a novel integration of passkeys into the login process, in which the login module is agnostic to the credential provider. This allows users to authenticate using either a hardware security token (e.g., a YubiKey) or, as proposed in this work, a TPM-backed passkey.
+    \item We propose a secure prompt for entering text data, with authentication results securely proxied back to the program requesting authentication.
+\end{itemize}
+
 \section{Threat Model}
-%-------------------------------------------------------------------------------
-% Describe the security assumptions for your solution idea 
-% (several paragraphs). A threat
-% model section should describe (i) who is the adversary, 
-% (ii) what are the goals of the adversary, (iii) 
-% what are the capabilities of the adversary, (iv) any 
-% trust assumptions made.
+% temporary list 
 
-Assume a well-resourced nation state adversary that 
-wishes to 
+Our central assumption is that the TPM is absolutely secure. We assume that there are no backdoor or supply chain attacks and that communication between the CPU and the TPM is resistant to tampering and snooping. We also assume that the TPM has an internal clock or a similar mechanism capable of enforcing timeouts, which is itself resistant to tampering.
 
-They may:
-- have physical access to the device for indefinite periods
+We develop our construction under the following assumptions, but we also analyze attacks against the system when each assumption fails:
 
-%-------------------------------------------------------------------------------
+\begin{itemize}
+    \item [-] Given that the TPM is trusted, we assume that the boot path is also trusted, which can be (and has already been) achieved through verified boot.
+
+    \item [-] Given that the boot path is trusted, we assume the OS is also trusted and that root privileges, as well as input-capture permissions, are properly controlled.
+\end{itemize}
+
+\paragraph{Attacker Goal}
+The attacker aims to gain persistent and unauthorized access to the system and the victim's passkeys through passwordless (i.e., PIN-based) authentication. Additionally, the attacker may seek to extract passkeys for unauthorized use without requiring any form of access to the system.
+
+\paragraph{Attacker Capabilities}
+The attacker is capable of executing brute-force attacks in probabilistic polynomial time (PPT). The attacker has temporary physical access to the victim's machine through evil maid attacks, in which an unattended device is compromised, or through other plausible scenarios, such as device theft or IT servicing \cite{11391923}.
+
+
+
+% We assume that the adversary is capable of executing brute force attacks 
+% and attacks no more complex than probabilistic polynomial-time (PPT) while 
+% assuming that the adversary wants to use the user's passkeys without 
+% knowledge of the PIN.
+
+% - Brute Force authentication attempts (offline too? if evil maid images device?
+
+% - Some types of evil-maid attacks: some paper said this somewhere but I can't remember where, sai may have more
+
+
+
 \section{Research Questions}
-%-------------------------------------------------------------------------------
+% at least 3 questions
 
-%-------------------------------------------------------------------------------
+\paragraph{RQ1} Given current implementations of Linux desktop environments, is a secure credential-entry pathway possible? If so, to what extent and which attacks can it prevent?
+
+\paragraph{RQ2} Can a secure interface be designed to act as a FIDO credential provider over the DBus protocol, backed by a TPM and gated by a user PIN?
+
+\paragraph{RQ3} Can a consumer of this credential provider be securely integrated into Linux PAM for user login?
+
+% - What are the strongest possible security guarantees for a (project that has all the features 
+% we want to implement, such as verified boot, hardware backed authentication, PAM integration etc.)
+% - (is it secure against DMA for all machines or just ones that have that in the hardware already?)
+
+% - Can we support arbitrary PAM modules?
+
+% - How do we install packages with the distro package manager when the filesystem is read only?
+
+% - security of firmware based TPM vs discrete TPM
+
 \section{Proposed Methodology}
-%-------------------------------------------------------------------------------
+% address each of the research questions
+
+We can pursue the following four lines of work in parallel.
+
+\begin{enumerate}
+    \item \textbf{Secure credential pathway:} First, we must investigate the input-routing mechanisms on Linux and their interactions with desktop environments. We must also restrict which processes can trigger the secure credential pathway.
+
+    \item \textbf{Restricting TPM access:} We must restrict communication with the TPM to privileged processes and implement a credential provider that interfaces with \texttt{credentials-d}. We must then verify that passkeys stored in the TPM can be used by \texttt{credentials-d} consumers (e.g., patched web browsers), initially without requiring a PIN.
+
+    \item \textbf{Passkey-backed logon:} We must investigate user logon using passkeys, with \texttt{credentials-d} serving as an interface to credential providers. This can initially be tested using software-backed providers before integration with the other components.
+
+    \item \textbf{TPM provisioning} We must investigate the TPM API and implemen a mechanism to gate access to signing keys using the user's PIN. We must also investigate how to protect PIN attempts against brute-force attacks.
+\end{enumerate}
+
+\noindent Finally, these components can be combined into an end-to-end solution. We expect the results of (1) to answer \textbf{RQ1}. The combination of (2) and (4) is expected to answer \textbf{RQ2}, while the results of (3) are expected to answer \textbf{RQ3}.
+Our work is available at \href{https://github.com/zkeulr/ECE50877}{https://github.com/zkeulr/ECE50877}.
+% https://wiki.archlinux.org/title/Dm-verity
+
+
+\section{Expected Challenges and Results}
+
+% TODO: Add some citations to this.
+
+When access to the TPM is restricted, as discussed in \cite{shakevsky2022trust}, we expect that other applications that rely on the TPM may fail. The alternatives are both problematic:
+
+\begin{enumerate}
+    \item A newly designed API for cryptographic operations, similar to those available on Windows and iOS. Developing such an API is a substantial task beyond the scope of an independent research project and should involve consultation and collaboration with stakeholders in the Linux ecosystem.
+    \item A virtual TPM interface backed by the real TPM, allowing applications to continue using the existing TPM API. However, this approach is also complex and susceptible to implementation bugs.
+\end{enumerate}
+\noindent Thus, we expect that TPM access will be severely restricted on systems where this project is installed.
+
+When a user enters a PIN or password, there is no guarantee that the authentication window receiving the input is legitimate. Additionally, there is no guarantee that another application is not capturing the input simultaneously. On Windows, this risk can be mitigated by requiring users to press \texttt{Ctrl + Alt + Delete} before responding to User Account Control (UAC) prompts. This kernel-protected key combination launches the authentication prompt in the Secure Desktop, which cannot be intercepted by ordinary applications and is guaranteed to be legitimate.
+
+Since the Linux kernel has no equivalent key combination, designing an equivalent mechanism presents a challenge. We plan to address this issue by leveraging the Linux keyboard shortcut for switching TTYs. The authentication prompt will run on a TTY separate from the main one to provide input isolation. Once this secure prompt mechanism is implemented, we expect that external unprivileged processes will be unable to interfere with the prompt, allowing users to have reasonable confidence that it has not been forged.
+
+Under this design, although any executable may trigger the prompt, the prompt itself will be the only program that interfaces with both the TPM and user input. It will then securely proxy the authentication results to the requesting program while keeping the input and authentication data isolated.
+
+% Most programs on Linux are installed using a system wide package manager provided by the distro. 
+% However, there is a fundamental flaw in their implementation. Any package installed by the system
+% package manager is installed system wide. There is no difference between a system package and a 
+% user-installed package. This makes implementing OS verification on boot difficult because the base 
+% system is always changing. Usually this issue is solved by making the root filesystem immutable 
+% with only certain directories like the home folder remaining mutable, but the package manager 
+% would need to be modified or completely replaced to completely mitigate this problem.
+
+% TODO: Add results
 
 %-------------------------------------------------------------------------------
-\section{Expected Results and Challenges}
+\section{Related Work}
 %-------------------------------------------------------------------------------
 
-% related work and references
+\subsection{Formal Analysis of the TPM and FIDO}
+
+The FIDO framework consists of two specifications: 
+Universal Authentication Framework (UAF) and Universal 2nd Factor (U2F). For this project,
+we will focus on using UAF as a way to log into a Linux system with a TPM that acts like the
+FIDO authenticator. According to Feng et al. \cite{9930658}, the base standard for UAF is defined with an extremely strong security model,
+to the point of being impractical, that implementations do not follow the standard strictly.
+
+    When analyzed under a more realistic scenario, there are some practically viable 
+vulnerabilities in the protocol that can be exploited. One example of such an 
+attack is a transaction tampering attack \cite{9930658}, which the paper did not provide a 
+solution to. However, according to Shao et al. \cite{https://doi.org/10.1049/iet-ifs.2016.0005}, the TPM supports using HMAC to encrypt and validate communication between 
+itself and the CPU which could be a viable 
+solution to this particular type of attack. Analysis of the security of the HMAC authorization
+mechanism in the paper reveals that the implementation is sufficiently secure under most 
+conditions \cite{https://doi.org/10.1049/iet-ifs.2016.0005} and therefore gives us a base for 
+designing our threat model. 
+
+In another study, Bindel et al ~\cite{bindel2023fido2ctap21webauthn2} formally analyze FIDO2's security with the CTAP 2.1 and WebAuthn 2 sub-protocols. The authors prove post-quantum security for
+FIDO2 under certain conditions and minor protocol extensions, and show a simple improvement for the downgrade resilience of FIDO2.
+Since the paper is an abstract proof of
+CTAP and WebAuthn, the authors do not model some of the new CTAP 2.1 features for enterprise
+customers, and do not make formal statements about the unlinkability of credentials or other detailed privacy statements.
+Thus, the implementation of these standards may have unaddressed vulnerabilities.
+
+% The paper explains how 
+% UAF works and some of the weaknesses it has. They also list 
+% some theoretical and practical attacks on the protocol that break confidentiality or 
+% authentication in the registration of a new key or authenticating with an existing key. This paper 
+% is a great reference for some of the issues that we need to keep in mind when designing a threat 
+% model for this project. It also gives us a good understanding about how passkeys are created, 
+% stored, and used for when we make our own passkey implementation.
+
+% The paper introduces the various mechanisms through which the TPM runs HMAC authorization 
+% and encryption, while going through a detailed step-by-step guide on what goes on inside the TPM 
+% as this occurs. The authors also walk through some theoretical attack scenarios for this process,
+% along with some tips on how to counter them. The main use case for HMAC authorization using the 
+% TPM is to encrypt and validate traffic between the CPU and TPM to avoid bus snooping, which is an 
+% important attack vector to have covered when we are trusting it to perform sensitive 
+% authentication. In addition, this paper is a great reference for learning how to send commands to 
+% the TPM through the TPM2.0 API, which can be helpful to us when performing our own analysis.
+
+% \subsection{TPM-Attest: Hardware-Rooted Integrity Attestation as a Kernel-Level Anti-Cheat Alternative for Linux \cite{gedela2026tpmattesthardwarerootedintegrityattestation}}
+
+\subsection{Attacks against FIDO authenticators}
+
+Windows Hello is Microsoft's implementation of the Fast IDentity Online (FIDO) protocol. Kim et. al ~\cite{https://doi.org/10.1155/2021/6245306}  and Lee et. al ~\cite{11391923}
+analyze the architecture of Windows Hello. Lee et. al model an adversary that only has temporary but physical access to the device under malicious (theft) or otherwise benign (repair) conditions. Firstly, Windows 11's transition to TPM is lazy - that is, though required by the OS, the TPM may not actually be utilized to store secrets, which may violate application assumptions allow credential extraction. In addition, biometrics, even with a secure transport layer with the biometric chip, are shown to be vulnerable when the biometric details are stored without proper authentication codes. Kim et al. discuss the architecture of signing onto Windows, especially with online Microsoft-linked accounts, detailing the key derivations and decryption steps from PIN to decryption of user secrets in Windows. Kim et al. specifically do not consider the TPM, and one of their key attacks centers around brute-forcing the user's PIN.
+
+Trust Dies in Darkness ~\cite{shakevsky2022trust} by Shakevsky et. al details the architecture of Samsung's TrustZone Keymaster. Samsung implements a two-pronged solution in which a secure world and a normal world are kept separate by a secure monitor. The authors discovered certain devices were vulnerable to downgrade attacks. The possibility of a downgrade attack should be modeled and addressed in any implementation. In the TrustZone architecture, each key blob stored in KeyMaster was derived from hardware-bound master key salted by the application identifiers and other constants using AES-GCM. The hardware security module was controlled by the secure world. However, an endpoint was incorrectly exposed to the normal world which allowed access to encryption with the master-key AES-GCM cipher, while also allowing specifying the IV (the salt). Thus, an IV reuse attack could be used, breaking the AES-GCM cipher. This could then allow FIDO passkeys to be copied from the secure chip. We learn from this paper that access to the TPM should be carefully exposed and well-guarded.
+
+\subsection{Adoption, Implementation and Usage of Passkeys}
+
+Farke et. al ~\cite{281252} is an early study (relative to passkeys) from 2021 that investigates the deployment in a small business, and employees' sentiments on the adoption of Biometric and PIN-based authentication. Windows Hello for Business was used as the platform. It finds that users prefer the shorter PIN's, and the overall experience (including biometrics) was perceived as quicker. The participants in the study expressed some doubts that biometric data could leave the machine. One of the key findings of this early study was that Windows Hello passkeys were resident (bound) to the device - they could not roam like physical keys - and were thus unsuitable for shared computers. Reittinger and Pernul ~\cite{11573563} publish a more modern 2026 study, in a diverse passkey environment as implementations evolved over time. They investigate the challenges in adoption and use of passkeys, finding that users still perceive
+passkeys superior to passwords. Reittinger and Pernul recommend a dedicated passkey management UI and clarity in where passkeys are stored (e.g. cloud-backed v.s bound to device)
+
+
+
+In The State of Passkeys: Studying the Adoption and Security of Passkeys on the Web ~\cite{jannett2026stateofpasskeys} the authors perform a comprehensive
+security evaluation of passkey implementation in websites.
+The authors identify lack of standardization and serious
+security issues in a majority of websites, including use
+of deprecated cryptographic algorithms and critical or
+high CVSS scores. The authors present
+\texttt{PASSKEYS-RADAR} for tracking deployment of
+passkeys on the web, and \texttt{PASSKEYS-ATTACKER} for
+exploting security vulnerabilities on insecure sites.
+
+Though these studies are relatively diverse, they have a recurring theme: transparency. In the one case, Windows Hello technology
+can choose to not use TPM-backed security without indication. In the other, whether passkeys are synchronized to the cloud or local-only
+is confusing. We must consider a design that is explicit about the capabilities of the passkeys it stores, and furthermore, can denote it
+remains on a older security standard should future security protocols become standardized. Finally, we note that users, generally, have positive sentiments towards passkeys, both in PIN and biometric forms, as well as in actual use: continuing to bring better passkey support
+to Linux is not a fruitless endeavour.
+
+
+\subsection{TPM in Verified/Measured Boot}
+Arbaugh et al. first introduced the "chain of trust" idea for booting a computer \cite{arbaugh1997secure}. Their core argument was to securely verify the integrity of the next layer before handing over control, and code execution halts with a recovery mechanism in case of an integrity check failure. This has evolved into modern-day Secure/Verified Boot. While Secure Boot blocks the execution of an untrusted layer, Sailer et al. proposed an alternative: measuring every loading step from boot loader to application layer inside TPM-protected logs, so that it can be verified later through TPM-backed attestation. This is known as Measured/Trusted Boot \cite{sailer2004design}. Parno et al. \cite{parno2010bootstrapping} draw a contrast between these two schemes and discuss how Trusted Computing is put to practical use, such as sealing secrets in a trusted boot state, like in BitLocker, as well as letting a verifier remotely check a device's log through TPM attestation.
+
+A recent use case was introduced by Woltjen et al. on the Raspberry Pi \cite{woltjen2026trustworthy}. They identified that the Raspberry Pi has only the capability for Secure Boot, but not Measured Boot due to the absence of TPM driver support. The authors addressed this limitation by integrating U-Boot into the Raspberry Pi to connect with TPM 2.0, and thus combining both Secure and Measured Boot to enable Remote Attestation on the platform.
+
+Another example of leveraging the TPM to attest the security state of a 
+system was offered by Gedela et al. \cite{gedela2026tpmattesthardwarerootedintegrityattestation}. They discuss 
+an implementation of an anti-cheat system for video games that uses the TPM 
+to guarantee that a computer is not running unverified code that could be 
+used to gain an unfair advantage in video games. They propose using the 
+Linux Integrity Measurement Architecture (IMA) alongside the TPM to gather 
+all the information needed to validate the kernel. This verification 
+architecture could be used as a base for verified boot when combined with 
+dm-verity to design a complete verification solution.
+
+\subsection{Alternatives to the TPM for FIDO2}
+
+% \subsection{Technical Report on a Virtual CTAP2 WebAuthn Authenticator~\cite{culnane2021virtualctap2webauthn}}
+
+% This technical report covers the development of the associated open source
+% Virtual CTAP2 WebAuthn authenticator. In addition to
+% a software only authenticator it also provides a proof of concept implementation
+% of a Trusted Platform Module (TPM) based authenticator, with associated
+% interfaces and libraries for using a TPM as the underlying credential store.
+% This project wants several improvements we hope to make.
+% First, the authors deliberately keep client-PIN verification outside
+% the TPM, reasoning that the PIN is typed
+% anyway so it "doesn't warrant" TPM protection. This is a waste of
+% modern TPMs' built-in dictionary-attack prevention, which we can enable.
+% Second, their authenticator uses a flat key hierarchy with no dictionary-attack
+% protection on the intermediate key. If we use passkey signing keys
+% as children of an intermediate PIN key that has a lockout policy,
+% then unlocking the PIN key makes them usable just as with Windows
+% Hello and we have brute force protection against the PIN.
+% Third, the paper notes that their method of emulating a USB HID device
+% is fragile. We can build the authenticator as a PAM module for
+% extensibility.
+% Finally, the authenticator suuports only ES256, which we could expand to
+% RSA and Ed25519.
+
+Before the TPM was a standard feature in the average computer, a spiritual 
+predecessor to the TPM was Intel Software Guard Extensions (SGX). The use 
+of SGX as a virtual FIDO2 authenticator was proposed by Matos et al. 
+\cite{matos2026securing}. They designed a centralized, replicated FIDO2 
+credential manager using /dev/uhid to emulate a USB HID FIDO2 device which
+would be secured using SGX. However, Intel has discontinued SGX for their 
+consumer products, and the TPM has been shown to be the most rational 
+choice for most security requirements - a statement which Matos et al. also agree with.
+
+A more modern alternative to the TPM was introduced by Culnane et al. 
+\cite{culnane2021virtualctap2webauthn}. Their technical report covers the 
+development of the associated open source Virtual CTAP2 WebAuthn 
+authenticator, which is based based purely in software. The authors
+argue that client-PIN verification can be done completely in software 
+because the PIN is typed and therefore does not warrant hardware 
+protection. This is a waste of a modern TPM's built-in dictionary attack
+prevention. Additionally, the paper notes that their method of emulating
+a USB HID device is fragile and only supports ES256, which could be expanded
+to support ED25519.
 
 %-------------------------------------------------------------------------------
+\bibliographystyle{plain}
+\bibliography{\jobname}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 \end{document}
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%%  LocalWords:  endnotes includegraphics fread ptr nobj noindent
+%%  LocalWords:  pdflatex acks
