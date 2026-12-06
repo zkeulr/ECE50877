@@ -1,0 +1,5 @@
+[Unit]
+Description=Custom ctrl-alt-del
+DefaultDependencies=no
+Requires=ctrl-alt-del-trigger.service
+After=ctrl-alt-del-trigger.service

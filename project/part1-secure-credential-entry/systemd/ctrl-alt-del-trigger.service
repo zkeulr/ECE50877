@@ -1,0 +1,10 @@
+[Unit]
+Description=Secure credential input sequence trigger
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/secure-credential.py
+
+[Install]
+WantedBy=ctrl-alt-del.target
