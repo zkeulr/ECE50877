@@ -113,7 +113,7 @@ def main():
     parser.add_argument("--tcti", default=os.environ.get("TPM2PYTSS_TCTI") or
                         os.environ.get("TPM2TOOLS_TCTI"), help="TPM TCTI configuration")
     args = parser.parse_args()
-    if not all((args.state / name).is_file() for name in ("pin.pub", "pin.priv")):
+    if not (args.state / "pin.nv").is_file():
         parser.error("--state must point to a provisioned Part 4 state directory")
 
     logging.basicConfig(level=logging.INFO)

@@ -1,10 +1,13 @@
 """PIN-gated ES256 passkey keys in a TPM 2.0, via tpm2-pytss (ESAPI).
 
     SRK  deterministic ECC P-256 storage primary under the owner hierarchy (noDA)
-     |-- PIN object    sealed keyedhash, authValue = PIN, DA-protected
-     `-- passkey keys  ECC P-256 sign-only, authPolicy = PolicySecret(PIN object)
+     `-- passkey keys  ECC P-256 sign-only, authPolicy = PolicyNV(PIN NV index)
 
-    state/lockout.auth, pin.pub, pin.priv, keys/NAME.{pub,priv,pem}
+    PIN verifier: an owner-hierarchy NV index whose authValue is the PIN.  The PIN is
+    never stored as a copyable sealed blob, so NV_ChangeAuth revokes an old PIN instead
+    of leaving an old blob that can be replayed.
+
+    state/lockout.auth, pin.nv, keys/NAME.{pub,priv,pem}
 
     pip install tpm2-pytss cryptography      # needs libtss2-dev (+ pkg-config) to build
     export TPM2PYTSS_TCTI='swtpm:host=127.0.0.1,port=2321'    # or leave unset for the system TPM
@@ -17,7 +20,9 @@ Exit codes: 2 = wrong PIN, 3 = TPM in DA lockout.
 import contextlib
 import getpass
 import hashlib
+import json
 import os
+import secrets
 import sys
 import tempfile
 from pathlib import Path
@@ -27,17 +32,22 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from tpm2_pytss import (
-    ESAPI, ESYS_TR, TPM2_ALG, TPM2_CAP, TPM2_PT, TPM2_RC, TPM2_SE, TPM2B_PRIVATE,
-    TPM2B_PUBLIC, TPM2B_SENSITIVE_CREATE, TPMS_SENSITIVE_CREATE, TPMT_SIG_SCHEME,
-    TPMT_SYM_DEF, TSS2_Exception,
+    ESAPI, ESYS_TR, TPM2_ALG, TPM2_CAP, TPM2_EO, TPM2_PT, TPM2_RC, TPM2_SE, TPM2_CC,
+    TPM2B_DIGEST, TPM2B_NV_PUBLIC, TPM2B_PRIVATE, TPM2B_PUBLIC, TPM2B_SENSITIVE_CREATE,
+    TPMA_NV, TPMS_NV_PUBLIC, TPMS_SENSITIVE_CREATE, TPMT_SIG_SCHEME, TPMT_SYM_DEF,
+    TSS2_Exception,
 )
 
 # noDA matters: with a DA-protected SRK, *loading any child* (even with an empty SRK
 # auth) is refused while the TPM is in lockout, so one PIN lockout would stall everything
-# under the SRK.  The TCG SRK template sets noDA too; only the PIN object counts failures.
+# under the SRK.  The TCG SRK template sets noDA too; only the PIN NV index counts
+# failures.
 SRK_ATTRS = "restricted|decrypt|fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda"
-PIN_ATTRS = "fixedtpm|fixedparent|userwithauth"          # DA-protected: noDA deliberately clear
 KEY_ATTRS = "sign|fixedtpm|fixedparent|sensitivedataorigin"
+PIN_NV_ATTRS = "ownerwrite|ownerread|authread|authwrite"   # NO_DA deliberately clear
+# authValue is the PIN for data use; authPolicy authorizes only the PIN-rotation
+# admin command, so PolicyNV keeps working for existing passkeys.
+PIN_NV_INDEX = 0x01500000
 NULL_SYM = TPMT_SYM_DEF(algorithm=TPM2_ALG.NULL)
 
 
@@ -59,8 +69,10 @@ def _classify(e: TSS2_Exception):
 
 
 class Authenticator:
-    def __init__(self, state, tcti=None):
+    def __init__(self, state, tcti=None, nv_index=None):
         self.state = Path(state)
+        self.tcti = tcti
+        self.nv_index = nv_index
         self.ctx = ESAPI(tcti=tcti)
 
     def close(self):
@@ -78,6 +90,17 @@ class Authenticator:
             with contextlib.suppress(Exception):
                 self.ctx.flush_context(h)
 
+    @contextlib.contextmanager
+    def _nv(self):
+        """ESYS handle for the PIN NV index, closed without deleting the index."""
+        meta = self._pin_meta()
+        h = self.ctx.tr_from_tpmpublic(int(meta["index"]))
+        try:
+            yield h
+        finally:
+            with contextlib.suppress(Exception):
+                self.ctx.tr_close(h)
+
     def _srk(self):
         h, *_ = self.ctx.create_primary(
             TPM2B_SENSITIVE_CREATE(), TPM2B_PUBLIC.parse("ecc256:aes128cfb", objectAttributes=SRK_ATTRS))
@@ -92,14 +115,23 @@ class Authenticator:
         """Salted session: ESAPI encrypts a random salt to the SRK's public key."""
         return self._handle(self.ctx.start_auth_session(srk, ESYS_TR.NONE, kind, NULL_SYM, TPM2_ALG.SHA256))
 
-    def _policy_secret(self, srk, pin_h, pin: str, policy_session):
-        """PolicySecret(PIN object) on `policy_session`, authorised by an HMAC session."""
-        self.ctx.tr_set_auth(pin_h, pin.encode())
-        with self._session(srk, TPM2_SE.HMAC) as hmac:
+    def _pin_meta(self):
+        return json.loads((self.state / "pin.nv").read_text())
+
+    def _pin_data(self):
+        return bytes.fromhex(self._pin_meta()["data"])
+
+    def _policy_pin(self, srk, pin, policy_session):
+        """PolicyNV(PIN NV index) on `policy_session`, authorised by an HMAC session.
+
+        The PIN is the NV index authValue.  The index Name and its stored verifier are
+        fixed across PIN changes, so passkeys keep working while old PINs stop working.
+        """
+        with self._nv() as nv, self._session(srk, TPM2_SE.HMAC) as hmac:
+            self.ctx.tr_set_auth(nv, pin.encode())
             try:
-                # This policy session is used once and flushed. With an empty
-                # nonceTPM, a nonzero expiration is an absolute TPM timeout.
-                self.ctx.policy_secret(pin_h, policy_session, expiration=0, session1=hmac)
+                self.ctx.policy_nv(nv, nv, policy_session, self._pin_data(),
+                                   TPM2_EO.EQ, 0, session1=hmac)
             except TSS2_Exception as e:
                 raise _classify(e) or e
 
@@ -115,7 +147,7 @@ class Authenticator:
         )
 
     def provision(self, pin, max_tries=5, recovery=1, lockout_recovery=86400):
-        if (self.state / "pin.pub").exists():
+        if (self.state / "pin.nv").exists() or (self.state / "pin.pub").exists():
             raise SystemExit(f"already provisioned ({self.state})")
         (self.state / "keys").mkdir(parents=True, exist_ok=True)
         la_file = self.state / "lockout.auth"
@@ -131,20 +163,58 @@ class Authenticator:
         self.ctx.tr_set_auth(ESYS_TR.LOCKOUT, la)
         self.ctx.dictionary_attack_parameters(max_tries, recovery, lockout_recovery)
 
-        with self._srk() as srk:
-            # sealed object: data supplied by us and never read back; its authValue is the PIN
-            sens = TPM2B_SENSITIVE_CREATE(TPMS_SENSITIVE_CREATE(userAuth=pin.encode(), data=os.urandom(32)))
-            priv, pub, *_ = self.ctx.create(srk, sens, TPM2B_PUBLIC.parse("keyedhash", objectAttributes=PIN_ATTRS))
-        (self.state / "pin.pub").write_bytes(pub.marshal())
-        (self.state / "pin.priv").write_bytes(priv.marshal())
+        index = int(self.nv_index if self.nv_index is not None else PIN_NV_INDEX)
+        data = os.urandom(32)
+        # NV_ChangeAuth is an admin command, so the index must carry an authPolicy.
+        # Pin it to exactly that command; data access still uses the authValue (PIN).
+        trial = self.ctx.start_auth_session(
+            ESYS_TR.NONE, ESYS_TR.NONE, TPM2_SE.TRIAL, NULL_SYM, TPM2_ALG.SHA256)
+        try:
+            self.ctx.policy_command_code(trial, TPM2_CC.NV_ChangeAuth)
+            change_policy = bytes(self.ctx.policy_get_digest(trial))
+        finally:
+            with contextlib.suppress(Exception):
+                self.ctx.flush_context(trial)
+        nvpub = TPM2B_NV_PUBLIC(nvPublic=TPMS_NV_PUBLIC(
+            nvIndex=index,
+            nameAlg=TPM2_ALG.SHA256,
+            attributes=TPMA_NV.parse(PIN_NV_ATTRS),
+            authPolicy=TPM2B_DIGEST(change_policy),
+            dataSize=len(data),
+        ))
+
+        # Do not silently clobber an NV index that belongs to someone else.
+        try:
+            existing = self.ctx.tr_from_tpmpublic(index)
+        except TSS2_Exception:
+            pass
+        else:
+            with contextlib.suppress(Exception):
+                self.ctx.tr_close(existing)
+            raise SystemExit(f"NV index 0x{index:08x} is already defined")
+
+        nv = self.ctx.nv_define_space(pin.encode(), nvpub)
+        try:
+            self.ctx.nv_write(nv, data, auth_handle=ESYS_TR.OWNER)
+            meta = {"index": index, "data": data.hex()}
+            tmp = self.state / "pin.nv.tmp"
+            tmp.write_text(json.dumps(meta))
+            os.replace(tmp, self.state / "pin.nv")
+        except Exception:
+            with contextlib.suppress(Exception):
+                self.ctx.nv_undefine_space(nv)
+            raise
+        finally:
+            with contextlib.suppress(Exception):
+                self.ctx.tr_close(nv)
 
     def enroll(self, name, pin):
         base = self.state / "keys" / name
         if base.with_suffix(".pub").exists():
             raise SystemExit(f"{name} exists")
-        with self._srk() as srk, self._load(srk, self.state / "pin") as pin_h:
+        with self._srk() as srk:
             with self._session(srk, TPM2_SE.POLICY) as policy:
-                self._policy_secret(srk, pin_h, pin, policy)
+                self._policy_pin(srk, pin, policy)
                 digest = bytes(self.ctx.policy_get_digest(policy))
             priv, pub, *_ = self.ctx.create(
                 srk, TPM2B_SENSITIVE_CREATE(),
@@ -157,10 +227,10 @@ class Authenticator:
 
     def sign(self, name, data: bytes, pin):
         """ES256: returns an ASN.1 DER ECDSA signature over sha256(data)."""
-        with self._srk() as srk, self._load(srk, self.state / "pin") as pin_h, \
+        with self._srk() as srk, \
                 self._load(srk, self.state / "keys" / name) as key_h:
             with self._session(srk, TPM2_SE.POLICY) as policy:
-                self._policy_secret(srk, pin_h, pin, policy)
+                self._policy_pin(srk, pin, policy)
                 sig = self.ctx.sign(key_h, hashlib.sha256(data).digest(),
                                     TPMT_SIG_SCHEME(scheme=TPM2_ALG.NULL), None, session1=policy)
         e = sig.signature.ecdsa
@@ -174,16 +244,45 @@ class Authenticator:
                           session1=ESYS_TR.PASSWORD)
 
     def change_pin(self, old, new):
-        with self._srk() as srk, self._load(srk, self.state / "pin") as pin_h:
-            self.ctx.tr_set_auth(pin_h, old.encode())
-            with self._session(srk, TPM2_SE.HMAC) as hmac:
-                try:
-                    priv = self.ctx.object_change_auth(pin_h, srk, new.encode(), session1=hmac)
-                except TSS2_Exception as e:
-                    raise _classify(e) or e
-        tmp = self.state / "pin.priv.tmp"
-        tmp.write_bytes(priv.marshal())
-        os.replace(tmp, self.state / "pin.priv")
+        """Rotate the NV authValue in the TPM; no copyable PIN blob is left behind.
+
+        The old PIN is proved with an authenticated read (so the caller must know it),
+        then NV_ChangeAuth re-keys the index under its admin policy.  The index Name and
+        stored verifier do not change, so existing passkeys keep working.
+        """
+        data = self._pin_data()
+        with self._nv() as nv:
+            self.ctx.tr_set_auth(nv, old.encode())
+            try:
+                self.ctx.nv_read(nv, len(data), session1=ESYS_TR.PASSWORD)
+            except TSS2_Exception as e:
+                raise _classify(e) or e
+            policy = self.ctx.start_auth_session(
+                ESYS_TR.NONE, ESYS_TR.NONE, TPM2_SE.POLICY, NULL_SYM, TPM2_ALG.SHA256)
+            try:
+                self.ctx.policy_command_code(policy, TPM2_CC.NV_ChangeAuth)
+                self.ctx.nv_change_auth(nv, new.encode(), session1=policy)
+            except TSS2_Exception as e:
+                raise _classify(e) or e
+            finally:
+                with contextlib.suppress(Exception):
+                    self.ctx.flush_context(policy)
+
+    def deprovision(self):
+        """Undefine the PIN NV index (test/reset helper)."""
+        try:
+            meta = self._pin_meta()
+        except (OSError, ValueError):
+            return
+        try:
+            nv = self.ctx.tr_from_tpmpublic(int(meta["index"]))
+            try:
+                self.ctx.nv_undefine_space(nv)
+            finally:
+                with contextlib.suppress(Exception):
+                    self.ctx.tr_close(nv)
+        except TSS2_Exception:
+            pass
 
     def unlock(self):
         self.ctx.tr_set_auth(ESYS_TR.LOCKOUT, (self.state / "lockout.auth").read_bytes())
@@ -216,43 +315,50 @@ def selftest(tcti):
         except TSS2_Exception as e:
             good = expect is TSS2_Exception
             note = "" if good else f" ({e})"
+        except AssertionError as e:
+            good = False
+            note = f" ({e})" if str(e) else ""
         print(("PASS  " if good else "FAIL  ") + label + note)
         ok, bad = ok + good, bad + (not good)
 
     with tempfile.TemporaryDirectory() as tmp:
-        a = Authenticator(Path(tmp) / "state", tcti)
+        # Use a test-only NV index so repeated self-tests do not collide.
+        test_index = 0x01600000 + secrets.randbelow(0x00100000)
+        a = Authenticator(Path(tmp) / "state", tcti, nv_index=test_index)
         msg = b"hello passkey"
-        a.provision("123456", max_tries=3)
-        print("status:", a.status())
-        check("enroll alice with the right PIN", lambda: a.enroll("alice", "123456"))
-        sigs = {}
-        check("sign with the right PIN", lambda: sigs.update(s=a.sign("alice", msg, "123456")))
-        check("signature verifies (cryptography)", lambda: (_ for _ in ()).throw(AssertionError)
-              if not verify(a.state, "alice", msg, sigs["s"]) else None)
-        check("key refuses a plain password session (no PIN)", lambda: a.sign_without_pin("alice", msg), TSS2_Exception)
-        check("wrong PIN refused (1 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
-        print("status:", a.status())
-        check("wrong PIN refused (2 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
-        check("wrong PIN refused (3 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
-        check("RIGHT PIN refused while locked out", lambda: a.sign("alice", msg, "123456"), 3)
-        print("status:", a.status())
-        check("unlock with lockoutAuth", a.unlock)
-        check("right PIN works again", lambda: a.sign("alice", msg, "123456"))
-        check("wrong PIN refused during enrollment", lambda: a.enroll("bob", "000000"), 2)
-        check("enrollment succeeds after a wrong PIN", lambda: a.enroll("bob", "123456"))
+        try:
+            a.provision("123456", max_tries=3)
+            print("status:", a.status())
+            check("PIN verifier is TPM NV metadata, not a sealed blob",
+                  lambda: None if not (a.state / "pin.priv").exists()
+                  else (_ for _ in ()).throw(AssertionError("pin.priv exists")))
+            check("enroll alice with the right PIN", lambda: a.enroll("alice", "123456"))
+            sigs = {}
+            check("sign with the right PIN", lambda: sigs.update(s=a.sign("alice", msg, "123456")))
+            check("signature verifies (cryptography)", lambda: (_ for _ in ()).throw(AssertionError)
+                  if not verify(a.state, "alice", msg, sigs["s"]) else None)
+            check("key refuses a plain password session (no PIN)", lambda: a.sign_without_pin("alice", msg), TSS2_Exception)
+            check("wrong PIN refused (1 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
+            print("status:", a.status())
+            check("wrong PIN refused (2 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
+            check("wrong PIN refused (3 of 3)", lambda: a.sign("alice", msg, "000000"), 2)
+            check("RIGHT PIN refused while locked out", lambda: a.sign("alice", msg, "123456"), 3)
+            print("status:", a.status())
+            check("unlock with lockoutAuth", a.unlock)
+            check("right PIN works again", lambda: a.sign("alice", msg, "123456"))
+            check("wrong PIN refused during enrollment", lambda: a.enroll("bob", "000000"), 2)
+            check("enrollment succeeds after a wrong PIN", lambda: a.enroll("bob", "123456"))
 
-        old_blob = (a.state / "pin.priv").read_bytes()
-        check("change PIN", lambda: a.change_pin("123456", "654321"))
-        check("existing passkey works with new PIN (no re-enroll)", lambda: a.sign("alice", msg, "654321"))
-        check("old PIN refused on current PIN object", lambda: a.sign("alice", msg, "123456"), 2)
-        check("wrong old PIN rejected by change-pin", lambda: a.change_pin("111111", "222222"), 2)
-        a.unlock()
-        new_blob = (a.state / "pin.priv").read_bytes()
-        (a.state / "pin.priv").write_bytes(old_blob)
-        check("CAVEAT confirmed: a copy of the OLD pin blob + OLD PIN still works (ChangeAuth does not revoke it)",
-              lambda: a.sign("alice", msg, "123456"))
-        (a.state / "pin.priv").write_bytes(new_blob)
-        a.close()
+            check("change PIN", lambda: a.change_pin("123456", "654321"))
+            check("existing passkey works with new PIN (no re-enroll)", lambda: a.sign("alice", msg, "654321"))
+            check("old PIN refused after PIN change", lambda: a.sign("alice", msg, "123456"), 2)
+            check("wrong old PIN rejected by change-pin", lambda: a.change_pin("111111", "222222"), 2)
+            a.unlock()
+            check("old PIN still refused after unlock", lambda: a.sign("alice", msg, "123456"), 2)
+            check("new PIN still works after the old-PIN attempt", lambda: a.sign("alice", msg, "654321"))
+        finally:
+            a.deprovision()
+            a.close()
     print(f"\n{ok} passed, {bad} failed")
     return bad == 0
 
@@ -270,6 +376,8 @@ def main(argv):
         return 1
     tcti = os.environ.get("TPM2PYTSS_TCTI") or os.environ.get("TPM2TOOLS_TCTI") or None
     state = os.environ.get("STATE", str(Path.cwd() / "tpm-state"))
+    nv_index = os.environ.get("TPM_PIN_NV_INDEX")
+    nv_index = int(nv_index, 0) if nv_index else None
     cmd, args = argv[0], argv[1:]
     if cmd == "selftest":
         return 0 if selftest(tcti) else 1
@@ -278,7 +386,7 @@ def main(argv):
         ok = verify(state, name, Path(f).read_bytes(), Path(f + ".sig").read_bytes())
         print("Verified OK" if ok else "Verification FAILURE")
         return 0 if ok else 1
-    a = Authenticator(state, tcti)
+    a = Authenticator(state, tcti, nv_index=nv_index)
     try:
         if cmd == "provision":
             a.provision(get_pin("TPM_PIN", "New PIN: "), int(os.environ.get("MAX_TRIES", 5)),
@@ -293,7 +401,7 @@ def main(argv):
             print(f"signed -> {f}.sig  (DER ECDSA, ES256)")
         elif cmd == "change-pin":
             a.change_pin(get_pin("TPM_PIN", "Current PIN: "), get_pin("TPM_NEW_PIN", "New PIN: "))
-            print("PIN changed (passkeys keep working: their policy names the PIN object, not the PIN)")
+            print("PIN changed (old PIN revoked; passkeys keep working: their policy names the PIN NV index)")
         elif cmd == "status":
             print(a.status())
         elif cmd == "unlock":

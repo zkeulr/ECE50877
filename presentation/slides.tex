@@ -8,59 +8,321 @@
 
 \usetheme{purduegold}
 
-\title{Hardware-Backed Passkey Login on Linux}
-\subtitle{TPM-Protected Credentials with PIN-Enforced Lockout}
-\author[shortname]{\footnotesize Aayuman Ghangurde \and Sai Palaparthi \and Rakib Ahsan \and Zeke Ulrich} % footnotesize = 8pt, fit all authors on single line
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{array}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+
+\title{Say Hello to my Linux Cred}
+\subtitle{TPM-Protected Passkey Login on Linux}
+\author[shortname]{\footnotesize Aayuman Ghangurde \and Sai Palaparthi \and Rakib Ahsan \and Zeke Ulrich}
 
 \begin{document}
+
+% ------------------------------------------------------------------------------
+% Title
+% ------------------------------------------------------------------------------
 
 \begin{frame}[plain]
   \titlepage
 \end{frame}
 
-\begin{frame}
-  \frametitle{Overview}
-  \tableofcontents
-\end{frame}
-
-\section{Background}
-\label{sec:background}
+% ------------------------------------------------------------------------------
+% The problem
+% ------------------------------------------------------------------------------
 
 \begin{frame}
-  \frametitle{Motivation}
-  \framesubtitle{Subtitle}
+  \frametitle{The Problem}
+  \framesubtitle{Linux has all the components, so why don't we have TPM-backed login?}
+  \Large
+  \setlength{\itemsep}{1.1em}
 
-  Windows Hello for Linux
+  \begin{itemize}
+    \item Windows Hello and Apple Touch ID keep the key in the TPM
+    \item Linux keeps secret on disk (e.g. \texttt{/etc/shadow})
+    \item We design and evaluate a Linux authenticator that keeps passkey signing keys in
+          the TPM, protected by a PIN and a hardware-enforced lockout
+          policy
+  \end{itemize}
+
+  \vfill
+  \normalsize
+  \begin{center}
+    \textit{We want the Windows Hello experience on Linux.}
+  \end{center}
 \end{frame}
+
+% ------------------------------------------------------------------------------
+% The idea
+% ------------------------------------------------------------------------------
 
 \begin{frame}
-  \frametitle{TPM, credentialsd, other other technical stuff}
-  \framesubtitle{Subtitle}
+  \frametitle{The Idea}
+  \framesubtitle{A TPM authenticator with a PIN-gated signing policy}
+  \footnotesize
+  \setlength{\itemsep}{0.4em}
 
-  Text
+  \begin{itemize}
+    \item \textbf{Authenticator.} The TPM generates an ECDSA P-256 key; signatures are
+          ES256 (ECDSA over SHA-256).
+    \item \textbf{Key protection.} The key is created with
+          \texttt{fixedTPM | fixedParent | sensitiveDataOrigin}, so the private key is
+          TPM-resident and non-exportable.
+    \item \textbf{Authorization.} A signature requires a policy session satisfying
+          \texttt{PolicyNV(PIN NV index)}. No PIN, no signature.
+    \item \textbf{Guessing bound.} TPM dictionary-attack protection limits online PIN
+          attempts.
+    \item \textbf{Integration.} credentialsd exposes the signature as a FIDO2/WebAuthn
+          assertion; PAM verifies it before login.
+  \end{itemize}
+
+  \vfill
+  \begin{block}{Security claim}
+    Disk theft does not yield a usable signing key, and online PIN guessing is bounded by
+    the TPM.
+  \end{block}
 \end{frame}
 
-\section{TPM Provisioning}
-\label{sec:tpm-provisioning}
+% ------------------------------------------------------------------------------
+% Threat model
+% ------------------------------------------------------------------------------
 
 \begin{frame}
-  \frametitle{PIN-gated Signing Keys}
-  \framesubtitle{Subtitle}
+  \frametitle{Threat Model}
+  \scriptsize
 
-  Text
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Trusted}
+      \begin{itemize}
+        \setlength{\itemsep}{0.2em}
+        \item TPM, its clock, and the CPU--TPM channel
+        \item Verified boot path
+        \item OS, root, and input permissions
+      \end{itemize}
+
+      \vspace{0.4em}
+      \textbf{Out of scope:} TPM backdoor or supply-chain attack, bus snooping, and a
+      compromised OS or root.
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{Adversary}
+      \begin{itemize}
+        \setlength{\itemsep}{0.2em}
+        \item PPT attacker with temporary physical access: evil maid, theft, IT servicing
+        \item Can image the disk, attempt PIN guesses, and extract passkeys
+      \end{itemize}
+
+      \vspace{0.4em}
+      \textbf{Security goals}
+      \begin{itemize}
+        \setlength{\itemsep}{0.2em}
+        \item G1: key never usable outside the TPM
+        \item G2: PIN required for every signature
+        \item G3: online guessing is bounded
+        \item G4: valid enrolled assertion only
+        \item G5: provider-agnostic PAM with fallback
+      \end{itemize}
+    \end{column}
+  \end{columns}
 \end{frame}
+
+% ------------------------------------------------------------------------------
+% Architecture
+% ------------------------------------------------------------------------------
 
 \begin{frame}
-  \frametitle{Brute Force Resistance}
-  \framesubtitle{Subtitle}
+  \frametitle{Architecture}
 
-  Text
+  \begin{center}
+    \begin{tikzpicture}
+
+    \end{tikzpicture}
+  \end{center}
 \end{frame}
+
+% ------------------------------------------------------------------------------
+% Part 1
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Part 1 \(\cdot\) Secure Prompt}
+
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Part 2
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Part 2 \(\cdot\) TPM Service}
+
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Part 3
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Part 3 \(\cdot\) PAM Login}
+
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Part 4 - key hierarchy
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Part 4 \(\cdot\) TPM Key Hierarchy}
+  \framesubtitle{How the PIN gates the signing key}
+  \footnotesize
+
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \centering
+      \begin{tikzpicture}[
+        box/.style={draw, rounded corners, thick, align=center,
+            font=\scriptsize, text width=2.15cm, inner sep=2.5pt},
+        arr/.style={-{Latex[length=2mm]}, thick},
+        dasharr/.style={-{Latex[length=2mm]}, thick, dashed}
+        ]
+        \node[box] (owner) {Owner hierarchy};
+        \node[box, below=5mm of owner] (srk)
+        {SRK\\ECC P-256\\deterministic \(\cdot\) \texttt{noDA}};
+        \node[box, below left=7mm and -1mm of srk] (key)
+        {passkey key\\ECC P-256, sign-only\\\texttt{fixedTPM | fixedParent}};
+        \node[box, below right=7mm and -1mm of srk] (pin)
+        {PIN verifier\\TPM NV index\\\texttt{authValue = PIN}\\DA protected};
+
+        \draw[arr] (owner) -- (srk);
+        \draw[arr] (srk.south) -- ++(0,-0.2) -| (key.north);
+        \draw[arr] (srk.south) -- ++(0,-0.2) -| (pin.north);
+        \draw[dasharr] (key.east) -- node[above, font=\scriptsize] {PolicyNV} (pin.west);
+      \end{tikzpicture}%
+    \end{column}
+
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{0.25em}
+        \item The key is created in the TPM with
+              \texttt{fixedTPM | fixedParent | sensitiveDataOrigin}; the private key is
+              non-exportable.
+        \item \texttt{authPolicy = PolicyNV(PIN NV)}: signing requires a policy session
+              that authorizes the PIN NV index with the current PIN. A plain password
+              session is refused.
+        \item The PIN is the NV index \texttt{authValue}.
+              \texttt{NV\_ChangeAuth} rotates it
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Part 4 - lockout
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Part 4 \(\cdot\) PIN Policy and Lockout}
+  \framesubtitle{TPM-enforced}
+
+  \begin{itemize}
+    \item Five tries, then lockout for configurable time
+    \item Lockout blocks even the correct PIN
+    \item PIN change revokes old PINs
+  \end{itemize}
+
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Security analysis
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Security Analysis}
+  \framesubtitle{Threats, mitigations, and residual risk}
+  \footnotesize
+  \renewcommand{\arraystretch}{0.95}
+
+  \begin{center}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.30\textwidth}@{}}
+      \hline
+      \textbf{Threat}                                                          & \textbf{Mitigation} & \textbf{Residual risk} \\
+      \hline
+      Disk imaging / offline extraction                                        &
+      TPM-resident key; state dir holds key blobs, public key, and NV metadata &
+      TPM and CPU--TPM channel are trusted                                                                                    \\
+      Online PIN guessing / old PIN replay                                     &
+      DA lockout on the PIN NV index; \texttt{NV\_ChangeAuth} revokes old PINs &
+      \texttt{lockout.auth} is on disk, so a disk attacker can reset DA                                                       \\
+      Unauthorized local caller                                                &
+      D-Bus default deny; dedicated TPM service; prompt shows caller           &
+      Root/OS compromise is out of scope                                                                                      \\                                                                    \\                                                                        \\
+      \hline
+    \end{tabular}
+  \end{center}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Demo
+% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Demonstration}
 
-  Text
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Conclusions
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Conclusions}
+  \framesubtitle{Claims, limits, and remaining work}
+  \footnotesize
+
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textcolor{green!45!black}{\textbf{What the implementation supports}}
+      \begin{itemize}
+        \setlength{\itemsep}{0.15em}
+        \item TPM-resident signing keys
+        \item PIN-gated signatures through a TPM policy
+        \item TPM-enforced lockout for online guesses
+        \item PIN change revokes old PINs (TPM NV)
+        \item Provider-agnostic PAM login
+        \item Secure prompt and system-bus broker
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textcolor{red!65!black}{\textbf{What we do not claim}}
+      \begin{itemize}
+        \setlength{\itemsep}{0.15em}
+        \item No formal security proof
+        \item No protection against compromised OS/root
+        \item No side-channel evaluation
+      \end{itemize}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.6em}
+  \begin{block}{Remaining work}
+    Wire the TPM service into credentialsd; protect \texttt{lockout.auth}; validate on
+    more hardware; add verified boot and biometrics; migrate from ECC P-256
+  \end{block}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% Questions
+% ------------------------------------------------------------------------------
+
+\begin{frame}
+  \frametitle{Questions}
+  \centering
+  \vspace{1.5em}
+  {\Huge Questions?}\\[2em]
+  {\small \texttt{github.com/zkeulr/ECE50877}}
 \end{frame}
 
 \end{document}
