@@ -7,13 +7,13 @@ credentialsd requests can be approved before login, on a text console
 
 Protocol (credentialsd v0.4.0):
   * credentialsd calls CreateSession; we reply at once.
-  * Enter        -> signal DiscoveryRequested(o, a{sv}); credentialsd then
-                    asks the USB key.
+  * Enter -> signal DiscoveryRequested(o, a{sv}) to start the request.
+  * NotifyNeedsPin -> read a hidden PIN and signal ClientPinEntered(o, h, a{sv}).
   * "c" + Enter, or timeout -> signal org.freedesktop.impl.portal.Session.Closed;
                     credentialsd cancels the request.
   * Signals are sent directly to credentialsd's unique name (its match rule
     filters on destination, sender, path and arg0).
-  * Notify* calls are notices only; some are shown on the console.
+  * A new PIN request after submission means the authenticator needs a retry.
 
 When a request ends, the screen returns to the console that was active when
 it arrived (after CREDSD_RETURN_DELAY), but only if tty8 is still active.
@@ -32,6 +32,7 @@ import select
 import sys
 import termios
 import threading
+import time
 
 from dbus_next import BusType, Message, MessageFlag, MessageType, Variant
 from dbus_next.aio import MessageBus
@@ -49,6 +50,9 @@ RETURN_DELAY_S = float(os.environ.get("CREDSD_RETURN_DELAY", "0.5"))
 VT_SYSFS = os.environ.get("CREDSD_VT_SYSFS", "/sys/class/tty/tty0/active")
 VT_DRYRUN = os.environ.get("CREDSD_VT_DRYRUN") == "1"
 VT_ACTIVATE = 0x5606  # linux/vt.h
+PIN_ATTEMPTS_EXHAUSTED = 0x80000007
+UNKNOWN_ATTEMPTS = (1 << 32) - 1
+MAX_PIN_BYTES = 4096
 
 
 def log(msg):
@@ -96,38 +100,52 @@ def _plain(v):
 class Prompt:
     """One request at a time on the console. Blocking reads run in a thread."""
 
-    def __init__(self):
+    def __init__(self, caller):
+        self.caller = caller
         self.cancel = threading.Event()
+        self.deadline = time.monotonic() + TIMEOUT_S
+        self.pin_pending = False
+        self.pin_submitted = False
+        self.expiry = None
 
-    def ask(self, text):
-        """Show text, wait for a line. Returns 'approve', 'cancel' or 'timeout'."""
+    def read_line(self, text, *, secret=False):
+        """Read a line before the ceremony deadline, optionally with echo off."""
+        if self.cancel.is_set() or time.monotonic() >= self.deadline:
+            return None
         fd = os.open(TTY, os.O_RDWR | os.O_NOCTTY)
+        original = None
         try:
-            termios.tcflush(fd, termios.TCIFLUSH)  # drop old key presses
+            if secret:
+                original = termios.tcgetattr(fd)
+                hidden = termios.tcgetattr(fd)
+                hidden[3] = (hidden[3] | termios.ICANON) & ~(termios.ECHO | termios.ECHONL)
+                termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+            else:
+                termios.tcflush(fd, termios.TCIFLUSH)
             os.write(fd, text.encode())
-            buf = b""
-            remaining = TIMEOUT_S
-            while remaining > 0 and not self.cancel.is_set():
-                r, _, _ = select.select([fd], [], [], 0.5)
-                remaining -= 0.5
-                if not r:
+            while not self.cancel.is_set():
+                remaining = self.deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                ready, _, _ = select.select([fd], [], [], min(remaining, 0.2))
+                if not ready or self.cancel.is_set():
                     continue
-                chunk = os.read(fd, 256)
-                if not chunk:
-                    break
-                buf += chunk
-                if b"\n" in buf or b"\r" in buf:
-                    line = buf.strip().lower()
-                    answer = "cancel" if line.startswith(b"c") else "approve"
-                    os.write(fd, f"  -> {answer}\r\n".encode())
-                    return answer
-            if self.cancel.is_set():
-                os.write(fd, b"  -> request ended by credentialsd\r\n")
-                return "cancel"
-            os.write(fd, b"  -> no answer, request cancelled\r\n")
-            return "timeout"
+                line = bytearray(MAX_PIN_BYTES + 1)
+                length = os.readv(fd, [line])
+                if length == 0:
+                    return None
+                del line[length:]
+                while line and line[-1] in (10, 13):
+                    line.pop()
+                return line
+            return None
         finally:
-            os.close(fd)
+            try:
+                if original is not None:
+                    termios.tcsetattr(fd, termios.TCSAFLUSH, original)
+                    os.write(fd, b"\r\n")
+            finally:
+                os.close(fd)
 
     def say(self, text):
         try:
@@ -145,6 +163,7 @@ class TtyUi:
         self.bus = bus
         self.sessions = {}  # session_handle -> Prompt
         self.return_vt = {}  # session_handle -> console to go back to
+        self.console_lock = asyncio.Lock()
 
     async def broker_owner(self):
         reply = await self.bus.call(
@@ -161,8 +180,8 @@ class TtyUi:
             return None
         return reply.body[0]
 
-    def send_signal(self, dest, path, iface, member, signature, body):
-        self.bus.send(
+    def send_signal(self, dest, path, iface, member, signature, body, *, unix_fds=None):
+        return self.bus.send(
             Message(
                 message_type=MessageType.SIGNAL,
                 destination=dest,
@@ -171,6 +190,7 @@ class TtyUi:
                 member=member,
                 signature=signature,
                 body=body,
+                unix_fds=unix_fds or [],
             )
         )
 
@@ -184,28 +204,66 @@ class TtyUi:
             f"  caller    : {app_id} (pid {app_pid})\r\n"
             f"Press Enter to approve, or type c and Enter to cancel ({int(TIMEOUT_S)} s).\r\n> "
         )
-        loop = asyncio.get_running_loop()
-        try:
-            answer = await loop.run_in_executor(None, prompt.ask, text)
-        except OSError as e:
-            log(f"cannot use {TTY}: {e}")
-            answer = "cancel"
-        log(f"{session}: {answer}")
-        if session not in self.sessions:
-            return  # credentialsd already closed this session
-        if answer == "approve":
-            self.send_signal(caller, UI_PATH, UI_IFACE, "DiscoveryRequested", "oa{sv}", [session, {}])
+        answer = await self.read_prompt(prompt, text)
+        if self.sessions.get(session) is not prompt:
+            return
+        if answer is not None and not answer.strip().lower().startswith(b"c"):
+            await self.send_signal(caller, UI_PATH, UI_IFACE, "DiscoveryRequested", "oa{sv}", [session, {}])
         else:
-            self.sessions.pop(session, None)
-            self.send_signal(caller, session, SESSION_IFACE, "Closed", "", [])
-            self.schedule_return(session)
+            await self.cancel_session(prompt, session, "  -> request cancelled\r\n")
+
+    async def read_prompt(self, prompt, text, *, secret=False):
+        async with self.console_lock:
+            try:
+                return await asyncio.to_thread(prompt.read_line, text, secret=secret)
+            except (OSError, termios.error) as exc:
+                log(f"cannot use {TTY}: {exc}")
+                return None
+
+    async def cancel_session(self, prompt, session, text):
+        if self.sessions.get(session) is prompt:
+            self.end_session(session, text)
+            await self.send_signal(prompt.caller, session, SESSION_IFACE, "Closed", "", [])
+
+    async def run_pin_prompt(self, prompt, session, attempts_left):
+        retry = "PIN rejected. " if prompt.pin_submitted else ""
+        attempts = "" if attempts_left == UNKNOWN_ATTEMPTS else f" ({attempts_left} attempts left)"
+        pin = await self.read_prompt(
+            prompt, f"{retry}Enter authenticator PIN{attempts}, or Enter to cancel: ", secret=True
+        )
+        try:
+            if self.sessions.get(session) is not prompt:
+                return
+            if not pin or len(pin) > MAX_PIN_BYTES:
+                await self.cancel_session(prompt, session, "  -> PIN entry cancelled\r\n")
+                return
+            fd = os.memfd_create("credentialsd-pin", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            try:
+                if os.write(fd, pin) != len(pin):
+                    raise OSError("incomplete PIN write")
+                fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                            fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
+                prompt.pin_submitted = True
+                prompt.pin_pending = False
+                await self.send_signal(prompt.caller, UI_PATH, UI_IFACE, "ClientPinEntered",
+                                       "oha{sv}", [session, 0, {}], unix_fds=[fd])
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            log(f"could not submit PIN: {exc}")
+            await self.cancel_session(prompt, session, "  -> could not submit PIN\r\n")
+        finally:
+            if pin:
+                pin[:] = bytes(len(pin))
 
     def end_session(self, session, text=None):
         prompt = self.sessions.pop(session, None)
         if prompt:
             prompt.cancel.set()
-        if text:
-            Prompt().say(text)
+            if prompt.expiry:
+                prompt.expiry.cancel()
+        if prompt and text:
+            prompt.say(text)
         self.schedule_return(session)
 
     def schedule_return(self, session):
@@ -218,7 +276,7 @@ class TtyUi:
     def do_return(self, target):
         here = prompt_vt()
         now = active_vt()
-        if here is None or now != here:
+        if self.sessions or here is None or now != here:
             log(f"not switching back: active console is tty{now}, prompt is tty{here}")
             return
         try:
@@ -238,26 +296,35 @@ class TtyUi:
             return True  # the reply is sent in create_session()
 
         if msg.interface == UI_IFACE:
-            # Notify* calls: notices only.
             session = msg.body[0] if msg.body else None
+            prompt = self.sessions.get(session)
+            if not prompt or msg.sender != prompt.caller:
+                return True if no_reply else Message.new_error(
+                    msg, "org.freedesktop.DBus.Error.AccessDenied", "unknown ceremony caller"
+                )
             m = msg.member
             if m == "NotifyCeremonyCompleted":
                 self.end_session(session, "  -> done\r\n")
             elif m == "NotifyErrorOccurred":
-                self.end_session(session, f"  -> error: {_plain(msg.body[1:])}\r\n")
-            elif m in ("NotifyNeedsPin", "NotifyPinNotSet"):
-                # passless runs without a PIN in this setup. A PIN entry is
-                # part 1's job; we cancel instead of guessing.
-                log(f"{m} received; PIN entry is not supported by this stand-in")
-                self.end_session(session, "  -> key asks for a PIN: not supported, cancelled\r\n")
-                if session:
-                    self.send_signal(msg.sender, session, SESSION_IFACE, "Closed", "", [])
-            else:
-                log(f"{m}: {_plain(msg.body[1:])}")
+                detail = "authenticator PIN locked out" if msg.body[1] == PIN_ATTEMPTS_EXHAUSTED else _plain(msg.body[1:])
+                self.end_session(session, f"  -> error: {detail}\r\n")
+            elif m == "NotifyNeedsPin" and not prompt.pin_pending:
+                prompt.pin_pending = True
+                asyncio.create_task(self.run_pin_prompt(prompt, session, msg.body[1]))
+            elif m == "NotifyPinNotSet":
+                asyncio.create_task(self.cancel_session(
+                    prompt, session, "  -> provision the authenticator PIN before retrying\r\n"
+                ))
             return True if no_reply else Message.new_method_return(msg)
 
         if msg.interface == SESSION_IFACE and msg.member == "Close":
-            self.end_session(msg.path)
+            prompt = self.sessions.get(msg.path)
+            if prompt and msg.sender != prompt.caller:
+                return True if no_reply else Message.new_error(
+                    msg, "org.freedesktop.DBus.Error.AccessDenied", "unknown ceremony caller"
+                )
+            if prompt:
+                self.end_session(msg.path)
             return True if no_reply else Message.new_method_return(msg)
 
         if msg.interface == "org.freedesktop.DBus.Properties" and msg.member == "GetAll":
@@ -273,6 +340,11 @@ class TtyUi:
                 Message.new_error(msg, "org.freedesktop.DBus.Error.AccessDenied", "caller is not credentialsd")
             )
             return
+        if self.sessions:
+            await self.bus.send(Message.new_error(
+                msg, "org.freedesktop.DBus.Error.LimitsExceeded", "the console already has an active ceremony"
+            ))
+            return
         body = msg.body
         session = body[0]
         # Order from ui_control.rs: session_handle, parent_window, origin,
@@ -283,7 +355,13 @@ class TtyUi:
         app_pid = _plain(body[6]) if len(body) > 6 else "?"
         options = _plain(body[7]) if len(body) > 7 else {}
         rp_id = options.get("rp_id", "?") if isinstance(options, dict) else "?"
-        self.sessions[session] = Prompt()
+        prompt = self.sessions[session] = Prompt(msg.sender)
+        prompt.expiry = asyncio.get_running_loop().call_later(
+            TIMEOUT_S,
+            lambda: asyncio.create_task(self.cancel_session(
+                prompt, session, "  -> request timed out\r\n"
+            )),
+        )
         vt = active_vt()
         if vt is not None and vt != prompt_vt():
             self.return_vt[session] = vt
@@ -295,9 +373,9 @@ class TtyUi:
 async def main():
     addr = os.environ.get("CREDSD_BUS_ADDRESS")
     if addr:
-        bus = await MessageBus(bus_address=addr).connect()
+        bus = await MessageBus(bus_address=addr, negotiate_unix_fd=True).connect()
     else:
-        bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
+        bus = await MessageBus(bus_type=BusType.SYSTEM, negotiate_unix_fd=True).connect()
     ui = TtyUi(bus)
     bus.add_message_handler(ui.handle)
     reply = await bus.request_name(UI_NAME, NameFlag.DO_NOT_QUEUE)

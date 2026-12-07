@@ -1,0 +1,16 @@
+[Unit]
+Description=credentialsd pre-login PIN prompt on tty8
+Requires=dbus.service
+After=dbus.service
+Conflicts=getty@tty8.service
+
+[Service]
+Type=dbus
+BusName=xyz.iinuwa.credentialsd.UiControl
+Environment=CREDSD_TTY=/dev/tty8
+Environment=CREDSD_UI_TIMEOUT=40
+ExecStart=/usr/bin/python3 -I /usr/local/lib/credsd-tpm/credsd_tty_ui.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

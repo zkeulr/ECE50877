@@ -1,5 +1,6 @@
 [Unit]
-Description=Custom ctrl-alt-del
+Description=Ctrl+Alt+Del secure credential prompt
 DefaultDependencies=no
-Requires=ctrl-alt-del-trigger.service
+Wants=ctrl-alt-del-trigger.service
 After=ctrl-alt-del-trigger.service
+StopWhenUnneeded=yes

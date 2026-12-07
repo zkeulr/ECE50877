@@ -1,10 +1,13 @@
 [Unit]
-Description=Secure credential input sequence trigger
-DefaultDependencies=no
+Description=Reveal the pending credentialsd prompt on tty8
+Requires=credsd-tty-ui.service
+After=credsd-tty-ui.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/secure-credential.py
-
-[Install]
-WantedBy=ctrl-alt-del.target
+Environment=CREDSD_TTY=/dev/tty8
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/credsd-step1/tty-switcher.py
+TimeoutStartSec=60
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_TTY_CONFIG
+RestrictAddressFamilies=AF_UNIX

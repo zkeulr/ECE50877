@@ -97,13 +97,22 @@ class Authenticator:
         self.ctx.tr_set_auth(pin_h, pin.encode())
         with self._session(srk, TPM2_SE.HMAC) as hmac:
             try:
-                self.ctx.policy_secret(pin_h, policy_session, session1=hmac)
+                # This policy session is used once and flushed. With an empty
+                # nonceTPM, a nonzero expiration is an absolute TPM timeout.
+                self.ctx.policy_secret(pin_h, policy_session, expiration=0, session1=hmac)
             except TSS2_Exception as e:
                 raise _classify(e) or e
 
     def status(self):
         return dict(failed=self._prop(TPM2_PT.LOCKOUT_COUNTER), max=self._prop(TPM2_PT.MAX_AUTH_FAIL),
                     recovery=self._prop(TPM2_PT.LOCKOUT_INTERVAL), lockout_recovery=self._prop(TPM2_PT.LOCKOUT_RECOVERY))
+
+    def pin_status(self):
+        """Return (locked out, failed attempts recorded) from the TPM."""
+        in_lockout = 1 << 9  # TPMA_PERMANENT.inLockout
+        return bool(self._prop(TPM2_PT.PERMANENT) & in_lockout), bool(
+            self._prop(TPM2_PT.LOCKOUT_COUNTER)
+        )
 
     def provision(self, pin, max_tries=5, recovery=1, lockout_recovery=86400):
         if (self.state / "pin.pub").exists():
@@ -134,15 +143,17 @@ class Authenticator:
         if base.with_suffix(".pub").exists():
             raise SystemExit(f"{name} exists")
         with self._srk() as srk, self._load(srk, self.state / "pin") as pin_h:
-            with self._session(srk, TPM2_SE.TRIAL) as trial:
-                self._policy_secret(srk, pin_h, pin, trial)
-                digest = bytes(self.ctx.policy_get_digest(trial))
+            with self._session(srk, TPM2_SE.POLICY) as policy:
+                self._policy_secret(srk, pin_h, pin, policy)
+                digest = bytes(self.ctx.policy_get_digest(policy))
             priv, pub, *_ = self.ctx.create(
                 srk, TPM2B_SENSITIVE_CREATE(),
                 TPM2B_PUBLIC.parse("ecc256:ecdsa-sha256", objectAttributes=KEY_ATTRS, authPolicy=digest))
         base.with_suffix(".pub").write_bytes(pub.marshal())
         base.with_suffix(".priv").write_bytes(priv.marshal())
-        base.with_suffix(".pem").write_bytes(pub.to_pem())
+        public_key = pub.to_pem()
+        base.with_suffix(".pem").write_bytes(public_key)
+        return public_key
 
     def sign(self, name, data: bytes, pin):
         """ES256: returns an ASN.1 DER ECDSA signature over sha256(data)."""
@@ -227,6 +238,8 @@ def selftest(tcti):
         print("status:", a.status())
         check("unlock with lockoutAuth", a.unlock)
         check("right PIN works again", lambda: a.sign("alice", msg, "123456"))
+        check("wrong PIN refused during enrollment", lambda: a.enroll("bob", "000000"), 2)
+        check("enrollment succeeds after a wrong PIN", lambda: a.enroll("bob", "123456"))
 
         old_blob = (a.state / "pin.priv").read_bytes()
         check("change PIN", lambda: a.change_pin("123456", "654321"))

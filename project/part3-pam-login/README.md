@@ -177,6 +177,35 @@ sudo ./scripts/pam-enable.sh          # turn on the passkey for sudo, login and 
 Every script stops at the first error. You can run any of them again without harm. Only `pam-enable.sh`
 touches PAM, so you can install and play around without changing how you log in.
 
+### TPM-backed services on Arch
+
+Build with Part 2's `scripts/build-credentialsd.sh`. Install Arch's
+`python-cryptography`, `python-dbus-next`, `python-tpm2-pytss`, and
+`publicsuffix-list` packages, then run Part 2's
+`sudo ./scripts/install-tpm-services.sh` from its directory. This installs
+the three service units and reloads D-Bus policy. It leaves PAM configuration
+alone. Use this installer in place of the Passless service installer above.
+
+The TPM service defaults to `device:/dev/tpmrm0`. For a simulator, run
+`swtpm` separately and put the matching endpoint in
+`/etc/credentialsd/tpm.env`, for example
+`TPM2PYTSS_TCTI=swtpm:host=127.0.0.1,port=2321`. Use that same TCTI during
+initial provisioning. For a fresh simulator on port 2321:
+
+```bash
+sudo -u credentialsd-tpm env STATE=/var/lib/credentialsd-tpm \
+  TPM2PYTSS_TCTI=swtpm:host=127.0.0.1,port=2321 \
+  /usr/bin/python3 -I /usr/local/lib/credsd-tpm/tpm_provisioning.py provision
+sudo systemctl start credentialsd-system.service
+```
+
+The broker starts the TPM service and the tty8 UI. The prompt asks for
+approval first, then requests a hidden PIN. An empty PIN submission cancels
+the request. The broker defaults to the PAM helper's current RP ID,
+`example.com`. If the helper uses a different RP, set the same
+`CREDSD_PAM_RP_ID` in `/etc/credentialsd/broker.env`. Enable the broker at
+boot once its TPM endpoint is available at boot.
+
 ## Use
 
 When a passkey request is waiting (at `sudo`, at a TTY login, or after you click your name at the GDM

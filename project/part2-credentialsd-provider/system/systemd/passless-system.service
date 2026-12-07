@@ -1,0 +1,22 @@
+[Unit]
+Description=passless software FIDO2 key, system instance (part 3 test only)
+After=systemd-modules-load.service systemd-udevd.service
+
+[Service]
+# No desktop exists before login, so passless approves by itself.
+# The human gate is the Enter key on tty8 (credsd-tty-ui.service).
+Environment=PASSLESS_INTERACTION_MODE=automatic
+Environment=HOME=/root
+Environment=XDG_RUNTIME_DIR=/run/passless-rt
+RuntimeDirectory=passless-rt
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/modprobe uhid
+# First start: passless would ask "create storage?" through a desktop
+# notification, which cannot appear before login. Creating the folder
+# (the only thing that answer does) avoids the question.
+ExecStartPre=/usr/bin/install -d -m 0700 /root/.local/share/passless/local
+ExecStart=/usr/local/bin/passless -t local -v
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
