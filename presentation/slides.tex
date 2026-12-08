@@ -8,6 +8,7 @@
 
 \usetheme{purduegold}
 
+\usepackage{graphicx}
 \usepackage{listings}
 \usepackage{tikz}
 \usepackage{array}
@@ -95,7 +96,7 @@
 
       \vspace{0.4em}
       \textbf{Out of scope:} TPM backdoor or supply-chain attack, bus snooping, and a
-      compromised OS or root.
+      compromised OS or root
     \end{column}
 
     \begin{column}{0.48\textwidth}
@@ -103,7 +104,7 @@
       \begin{itemize}
         \setlength{\itemsep}{0.2em}
         \item PPT attacker with temporary physical access: evil maid, theft, IT servicing
-        \item Can image the disk, attempt PIN guesses, and extract passkeys
+        \item Can attempt PIN guesses online and image the disk
       \end{itemize}
 
       \vspace{0.4em}
@@ -111,13 +112,23 @@
       \begin{itemize}
         \setlength{\itemsep}{0.2em}
         \item G1: key never usable outside the TPM
-        \item G2: PIN required for every signature
-        \item G3: online guessing is bounded
-        \item G4: valid enrolled assertion only
-        \item G5: provider-agnostic PAM with fallback
+        \item G2: other users can't authenticate as this user
+        \item G3: dictionary attack (DA) is infeasible
       \end{itemize}
     \end{column}
   \end{columns}
+\end{frame}
+
+% Why isn't the TPM still secure against compromised root?
+
+\begin{frame}
+  \frametitle{Why does compromised root matter?}
+  \begin{itemize}
+    \setlength{\itemsep}{0.2em}
+    \item Passkeys cannot be extracted out of the TPM
+    \item However, if victim enters PIN while device is compromised, attacker now has otherwise unrestricted access to passkey.
+    \item Even still, attacker needs access to the device (physical or otherwise, e.g. RAT) to continue using these passkeys
+  \end{itemize}
 \end{frame}
 
 % Architecture
@@ -164,25 +175,25 @@
     \begin{column}{0.54\textwidth}
       \centering
       \resizebox{\linewidth}{!}{%
-      \begin{tikzpicture}[
-        box/.style={draw, rounded corners, thick, align=center,
-            font=\scriptsize, text width=2.15cm, inner sep=2.5pt},
-        arr/.style={-{Latex[length=2mm]}, thick},
-        dasharr/.style={-{Latex[length=2mm]}, thick, dashed}
-        ]
-        \node[box] (owner) {Owner hierarchy};
-        \node[box, below=5mm of owner] (srk)
-        {SRK\\ECC P-256\\deterministic \(\cdot\) \texttt{noDA}};
-        \node[box, below left=7mm and -1mm of srk] (key)
-        {passkey key\\ECC P-256, sign-only\\\texttt{fixedTPM | fixedParent}};
-        \node[box, below right=7mm and -1mm of srk] (pin)
-        {PIN verifier\\TPM NV index\\\texttt{authValue = PIN}\\DA protected};
+        \begin{tikzpicture}[
+          box/.style={draw, rounded corners, thick, align=center,
+              font=\scriptsize, text width=2.15cm, inner sep=2.5pt},
+          arr/.style={-{Latex[length=2mm]}, thick},
+          dasharr/.style={-{Latex[length=2mm]}, thick, dashed}
+          ]
+          \node[box] (owner) {Owner hierarchy};
+          \node[box, below=5mm of owner] (srk)
+          {SRK\\ECC P-256\\deterministic \(\cdot\) \texttt{noDA}};
+          \node[box, below left=7mm and -1mm of srk] (key)
+          {passkey key\\ECC P-256, sign-only\\\texttt{fixedTPM | fixedParent}};
+          \node[box, below right=7mm and -1mm of srk] (pin)
+          {PIN verifier\\TPM NV index\\\texttt{authValue = PIN}\\DA protected};
 
-        \draw[arr] (owner) -- (srk);
-        \draw[arr] (srk.south) -- ++(0,-0.2) -| (key.north);
-        \draw[arr] (srk.south) -- ++(0,-0.2) -| (pin.north);
-        \draw[dasharr] (key.east) -- node[above, font=\scriptsize] {PolicyNV} (pin.west);
-      \end{tikzpicture}%
+          \draw[arr] (owner) -- (srk);
+          \draw[arr] (srk.south) -- ++(0,-0.2) -| (key.north);
+          \draw[arr] (srk.south) -- ++(0,-0.2) -| (pin.north);
+          \draw[dasharr] (key.east) -- node[above, font=\scriptsize] {PolicyNV} (pin.west);
+        \end{tikzpicture}%
       }
     \end{column}
 
@@ -234,29 +245,29 @@
   \begin{center}
     \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.39\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}@{}}
       \hline
-      \textbf{Threat}                   & \textbf{Mitigation} & \textbf{Residual risk} \\
+      \textbf{Threat}                                                                                                & \textbf{Mitigation} & \textbf{Residual risk} \\
       \hline
-      Disk imaging / offline extraction &
-      TPM-resident, non-exportable key; state holds key blobs, the public key, and NV metadata &
-      TPM and CPU--TPM channel are trusted \\
-      Online PIN guessing               &
-      DA lockout on the PIN NV index; the verifier never leaves the TPM &
-      \texttt{lockout.auth} on disk lets a disk attacker reset DA \\
-      Old PIN replay after a PIN change &
+      Disk imaging / offline extraction                                                                              &
+      TPM-resident, non-exportable key; state holds key blobs, the public key, and NV metadata                       &
+      TPM and CPU--TPM channel are trusted                                                                                                                          \\
+      Online PIN guessing                                                                                            &
+      DA lockout on the PIN NV index; the verifier never leaves the TPM                                              &
+      \texttt{lockout.auth} on disk lets a disk attacker reset DA                                                                                                   \\
+      Old PIN replay after a PIN change                                                                              &
       \texttt{NV\_ChangeAuth} rotates the NV \texttt{authValue}; the index Name is unchanged, so passkeys still work &
-      A PIN compromised before rotation is not retroactively protected \\
-      Unauthorized local caller         &
-      System-bus default deny; dedicated TPM service; prompt names the caller &
-      Root/OS compromise is out of scope \\
-      Prompt spoofing / phishing        &
-      Dedicated tty8 prompt; Ctrl+Alt+Del path; RP ID and caller shown &
-      The VT switch is not a kernel-enforced SAS \\
-      Assertion replay / wrong RP       &
-      PAM verifies the signature, challenge, and RP ID &
-      No formal proof; app-level verification only \\
-      Side channels                     &
-      Not evaluated &
-      Timing, power, and cache leakage remain open \\
+      A PIN compromised before rotation is not retroactively protected                                                                                              \\
+      Unauthorized local caller                                                                                      &
+      System-bus default deny; dedicated TPM service; prompt names the caller                                        &
+      Root/OS compromise is out of scope                                                                                                                            \\
+      Prompt spoofing / phishing                                                                                     &
+      Dedicated tty8 prompt; Ctrl+Alt+Del path; RP ID and caller shown                                               &
+      The VT switch is not a kernel-enforced SAS                                                                                                                    \\
+      Assertion replay / wrong RP                                                                                    &
+      PAM verifies the signature, challenge, and RP ID                                                               &
+      No formal proof; app-level verification only                                                                                                                  \\
+      Side channels                                                                                                  &
+      Not evaluated                                                                                                  &
+      Timing, power, and cache leakage remain open                                                                                                                  \\
       \hline
     \end{tabular}
   \end{center}
@@ -275,6 +286,7 @@
         \setlength{\itemsep}{0.2em}
         \item Browser integration
         \item Validate on more hardware (discrete TPM, fTPM)
+        \item Validate with more login managers
       \end{itemize}
     \end{column}
 
@@ -283,9 +295,9 @@
       \begin{itemize}
         \setlength{\itemsep}{0.2em}
         \item Add biometrics as a second factor
-        \item Evaluate side channels
+        \item Evaluate side channel analysis
         \item Formally verify security
-        \item P-256 is broken; need TPM 2.0 firmware update for P-384 
+        \item P-256 is broken; need TPM 2.0 firmware update for P-384
       \end{itemize}
     \end{column}
   \end{columns}
