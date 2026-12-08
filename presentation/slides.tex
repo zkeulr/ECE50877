@@ -19,17 +19,13 @@
 
 \begin{document}
 
-% ------------------------------------------------------------------------------
 % Title
-% ------------------------------------------------------------------------------
 
 \begin{frame}[plain]
   \titlepage
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % The problem
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{The Problem}
@@ -52,9 +48,7 @@
   \end{center}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % The idea
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{The Idea}
@@ -83,9 +77,7 @@
   \end{block}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Threat model
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Threat Model}
@@ -128,9 +120,7 @@
   \end{columns}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Architecture
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Architecture}
@@ -142,36 +132,28 @@
   \end{center}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Part 1
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Part 1 \(\cdot\) Secure Prompt}
 
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Part 2
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Part 2 \(\cdot\) TPM Service}
 
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Part 3
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Part 3 \(\cdot\) PAM Login}
 
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Part 4 - key hierarchy
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Part 4 \(\cdot\) TPM Key Hierarchy}
@@ -181,6 +163,7 @@
   \begin{columns}[T]
     \begin{column}{0.54\textwidth}
       \centering
+      \resizebox{\linewidth}{!}{%
       \begin{tikzpicture}[
         box/.style={draw, rounded corners, thick, align=center,
             font=\scriptsize, text width=2.15cm, inner sep=2.5pt},
@@ -200,17 +183,18 @@
         \draw[arr] (srk.south) -- ++(0,-0.2) -| (pin.north);
         \draw[dasharr] (key.east) -- node[above, font=\scriptsize] {PolicyNV} (pin.west);
       \end{tikzpicture}%
+      }
     \end{column}
 
     \begin{column}{0.44\textwidth}
       \begin{itemize}
         \setlength{\itemsep}{0.25em}
         \item The key is created in the TPM with
-              \texttt{fixedTPM | fixedParent | sensitiveDataOrigin}; the private key is
-              non-exportable.
+              \texttt{fixedTPM | fixedParent | sensitiveDataOrigin}, so private key is
+              non-exportable
         \item \texttt{authPolicy = PolicyNV(PIN NV)}: signing requires a policy session
               that authorizes the PIN NV index with the current PIN. A plain password
-              session is refused.
+              session is refused
         \item The PIN is the NV index \texttt{authValue}.
               \texttt{NV\_ChangeAuth} rotates it
       \end{itemize}
@@ -218,9 +202,7 @@
   \end{columns}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Part 4 - lockout
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Part 4 \(\cdot\) PIN Policy and Lockout}
@@ -234,51 +216,88 @@
 
 \end{frame}
 
-% ------------------------------------------------------------------------------
-% Security analysis
-% ------------------------------------------------------------------------------
-
-\begin{frame}
-  \frametitle{Security Analysis}
-  \framesubtitle{Threats, mitigations, and residual risk}
-  \footnotesize
-  \renewcommand{\arraystretch}{0.95}
-
-  \begin{center}
-    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.30\textwidth}@{}}
-      \hline
-      \textbf{Threat}                                                          & \textbf{Mitigation} & \textbf{Residual risk} \\
-      \hline
-      Disk imaging / offline extraction                                        &
-      TPM-resident key; state dir holds key blobs, public key, and NV metadata &
-      TPM and CPU--TPM channel are trusted                                                                                    \\
-      Online PIN guessing / old PIN replay                                     &
-      DA lockout on the PIN NV index; \texttt{NV\_ChangeAuth} revokes old PINs &
-      \texttt{lockout.auth} is on disk, so a disk attacker can reset DA                                                       \\
-      Unauthorized local caller                                                &
-      D-Bus default deny; dedicated TPM service; prompt shows caller           &
-      Root/OS compromise is out of scope                                                                                      \\                                                                    \\                                                                        \\
-      \hline
-    \end{tabular}
-  \end{center}
-\end{frame}
-
-% ------------------------------------------------------------------------------
 % Demo
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Demonstration}
 
 \end{frame}
 
-% ------------------------------------------------------------------------------
+% Security analysis (Zeke)
+
+\begin{frame}
+  \frametitle{Security Analysis}
+  \framesubtitle{Threats, mitigations, and residual risk}
+  \scriptsize
+  \renewcommand{\arraystretch}{0.95}
+
+  \begin{center}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.39\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}@{}}
+      \hline
+      \textbf{Threat}                   & \textbf{Mitigation} & \textbf{Residual risk} \\
+      \hline
+      Disk imaging / offline extraction &
+      TPM-resident, non-exportable key; state holds key blobs, the public key, and NV metadata &
+      TPM and CPU--TPM channel are trusted \\
+      Online PIN guessing               &
+      DA lockout on the PIN NV index; the verifier never leaves the TPM &
+      \texttt{lockout.auth} on disk lets a disk attacker reset DA \\
+      Old PIN replay after a PIN change &
+      \texttt{NV\_ChangeAuth} rotates the NV \texttt{authValue}; the index Name is unchanged, so passkeys still work &
+      A PIN compromised before rotation is not retroactively protected \\
+      Unauthorized local caller         &
+      System-bus default deny; dedicated TPM service; prompt names the caller &
+      Root/OS compromise is out of scope \\
+      Prompt spoofing / phishing        &
+      Dedicated tty8 prompt; Ctrl+Alt+Del path; RP ID and caller shown &
+      The VT switch is not a kernel-enforced SAS \\
+      Assertion replay / wrong RP       &
+      PAM verifies the signature, challenge, and RP ID &
+      No formal proof; app-level verification only \\
+      Side channels                     &
+      Not evaluated &
+      Timing, power, and cache leakage remain open \\
+      \hline
+    \end{tabular}
+  \end{center}
+\end{frame}
+
+% Future work (Zeke)
+
+\begin{frame}
+  \frametitle{Future Work}
+  \footnotesize
+
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Engineering}
+      \begin{itemize}
+        \setlength{\itemsep}{0.2em}
+        \item Wire the TPM service into credentialsd; today it is a separate API/CLI path.
+        \item Protect \texttt{lockout.auth} (TPM-sealed or policy-bound) so disk theft cannot reset DA.
+        \item Bind the PIN-change policy to \texttt{PolicyAuthValue}, so the TPM, not only the service, requires the old PIN.
+        \item Validate on more hardware (discrete TPM, fTPM) and run libtpms/swtpm in CI.
+      \end{itemize}
+    \end{column}
+
+    \begin{column}{0.48\textwidth}
+      \textbf{Security and scope}
+      \begin{itemize}
+        \setlength{\itemsep}{0.2em}
+        \item Add biometrics as a second factor
+        \item Evaluate side channels
+        \item Formally verify security
+        \item P-256 is broken; need TPM 2.0 firmware update for P-384 
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
 % Conclusions
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Conclusions}
-  \framesubtitle{Claims, limits, and remaining work}
+  \framesubtitle{Claims and limits}
   \footnotesize
 
   \begin{columns}[T]
@@ -306,16 +325,13 @@
     \end{column}
   \end{columns}
 
-  \vspace{0.6em}
-  \begin{block}{Remaining work}
-    Wire the TPM service into credentialsd; protect \texttt{lockout.auth}; validate on
-    more hardware; add verified boot and biometrics; migrate from ECC P-256
+  \vspace{-0.35em}
+  \begin{block}{Takeaway}
+    The private key never leaves the TPM, and every signature needs the PIN policy.
   \end{block}
 \end{frame}
 
-% ------------------------------------------------------------------------------
 % Questions
-% ------------------------------------------------------------------------------
 
 \begin{frame}
   \frametitle{Questions}
