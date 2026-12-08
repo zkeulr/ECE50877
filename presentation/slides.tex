@@ -12,15 +12,19 @@
 \usepackage{listings}
 \usepackage{tikz}
 \usepackage{array}
+\usepackage[backend=biber,style=ieee]{biblatex}
+\addbibresource{references.bib}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
 
-\title{Say Hello to my Linux Cred}
+\setbeamertemplate{bibliography item}{\insertbiblabel}
+
+\title{Linux Hello}
 \subtitle{TPM-Protected Passkey Login on Linux}
 \author[shortname]{\footnotesize Aayuman Ghangurde \and Sai Palaparthi \and Rakib Ahsan \and Zeke Ulrich}
 
 \begin{document}
 
-% Title
+% Title (done)
 
 \begin{frame}[plain]
   \titlepage
@@ -49,10 +53,10 @@
   \end{center}
 \end{frame}
 
-% The idea
+% The solution
 
 \begin{frame}
-  \frametitle{The Idea}
+  \frametitle{The Solution}
   \framesubtitle{A TPM authenticator with a PIN-gated signing policy}
   \footnotesize
   \setlength{\itemsep}{0.4em}
@@ -78,7 +82,36 @@
   \end{block}
 \end{frame}
 
-% Threat model (finished)
+% Related work
+
+\begin{frame}
+  \frametitle{Related Work}
+  \footnotesize
+  \begin{itemize}
+    \setlength{\itemsep}{0.5em}
+    \item \textbf{PINPAM}~\cite{pinpam2026}: TPM-backed PIN login for Linux.
+    \begin{itemize}
+      \item Similar goal, but no open interface and no standard protocol (FIDO2/WebAuthn).
+      \item Flawed TPM lockout construction: root can replace the PIN index.
+    \end{itemize}
+    \item \textbf{Virtual CTAP2 WebAuthn Authenticator}: software FIDO2 authenticator without TPM-bound key protection.
+  \end{itemize}
+\end{frame}
+
+% Novel features
+
+\begin{frame}
+  \frametitle{Novel Features}
+
+  \begin{itemize}
+    \setlength{\itemsep}{0.2em}
+    \item Hardened Entry Prompt
+    \item Standard Protocol/Bus to use and provide passkeys
+    \item Use passkeys for login as well
+  \end{itemize}
+\end{frame}
+
+% Threat model (done)
 
 \begin{frame}
   \frametitle{Threat Model}
@@ -234,7 +267,7 @@
 
 \end{frame}
 
-% Security analysis (Zeke)
+% Security analysis (Zeke) (done)
 
 \begin{frame}
   \frametitle{Security Analysis}
@@ -245,29 +278,20 @@
   \begin{center}
     \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.39\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}@{}}
       \hline
-      \textbf{Threat}                                                                                                & \textbf{Mitigation} & \textbf{Residual risk} \\
+      \textbf{Threat}                                                                          & \textbf{Mitigation} & \textbf{Residual risk} \\
       \hline
-      Disk imaging / offline extraction                                                                              &
-      TPM-resident, non-exportable key; state holds key blobs, the public key, and NV metadata                       &
-      TPM and CPU--TPM channel are trusted                                                                                                                          \\
-      Online PIN guessing                                                                                            &
-      DA lockout on the PIN NV index; the verifier never leaves the TPM                                              &
-      \texttt{lockout.auth} on disk lets a disk attacker reset DA                                                                                                   \\
-      Old PIN replay after a PIN change                                                                              &
-      \texttt{NV\_ChangeAuth} rotates the NV \texttt{authValue}; the index Name is unchanged, so passkeys still work &
-      A PIN compromised before rotation is not retroactively protected                                                                                              \\
-      Unauthorized local caller                                                                                      &
-      System-bus default deny; dedicated TPM service; prompt names the caller                                        &
-      Root/OS compromise is out of scope                                                                                                                            \\
-      Prompt spoofing / phishing                                                                                     &
-      Dedicated tty8 prompt; Ctrl+Alt+Del path; RP ID and caller shown                                               &
-      The VT switch is not a kernel-enforced SAS                                                                                                                    \\
-      Assertion replay / wrong RP                                                                                    &
-      PAM verifies the signature, challenge, and RP ID                                                               &
-      No formal proof; app-level verification only                                                                                                                  \\
-      Side channels                                                                                                  &
-      Not evaluated                                                                                                  &
-      Timing, power, and cache leakage remain open                                                                                                                  \\
+      Disk imaging / offline extraction                                                        &
+      TPM-resident, non-exportable key; state holds key blobs, the public key, and NV metadata &
+      TPM and CPU--TPM channel are trusted                                                                                                    \\
+      Online PIN guessing                                                                      &
+      DA lockout on the PIN NV index; the verifier never leaves the TPM                        &
+      On AMD-based PCs and some Intel PCs, the TPM lockout can be reset by attacker with physical access                                      \\
+      P-256 is (likely) broken                                                                 &
+      Requires TPM 2.0 firmware migrate to P-384                                               &
+      Vulnerable to state actors                                                                                                              \\
+      Side channels                                                                            &
+      Not evaluated                                                                            &
+      Timing, power, and cache leakage remain open                                                                                            \\
       \hline
     \end{tabular}
   \end{center}
@@ -340,7 +364,7 @@
   \end{block}
 \end{frame}
 
-% Questions
+% Questions (done)
 
 \begin{frame}
   \frametitle{Questions}
@@ -348,6 +372,14 @@
   \vspace{1.5em}
   {\Huge Questions?}\\[2em]
   {\small \texttt{github.com/zkeulr/ECE50877}}
+\end{frame}
+
+% References
+
+\begin{frame}[allowframebreaks]
+  \frametitle{References}
+  \footnotesize
+  \printbibliography[heading=none]
 \end{frame}
 
 \end{document}
