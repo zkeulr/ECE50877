@@ -90,10 +90,10 @@
   \begin{itemize}
     \setlength{\itemsep}{0.5em}
     \item \textbf{PINPAM}~\cite{pinpam2026}: TPM-backed PIN login for Linux.
-    \begin{itemize}
-      \item Similar goal, but no open interface and no standard protocol (FIDO2/WebAuthn).
-      \item Flawed TPM lockout construction: root can replace the PIN index.
-    \end{itemize}
+          \begin{itemize}
+            \item Similar goal, but no open interface and no standard protocol (FIDO2/WebAuthn).
+            \item Flawed TPM lockout construction: root can replace the PIN index.
+          \end{itemize}
     \item \textbf{Virtual CTAP2 WebAuthn Authenticator}: software FIDO2 authenticator without TPM-bound key protection.
   \end{itemize}
 \end{frame}
@@ -303,28 +303,16 @@
   \frametitle{Future Work}
   \footnotesize
 
-  \begin{columns}[T]
-    \begin{column}{0.48\textwidth}
-      \textbf{Engineering}
-      \begin{itemize}
-        \setlength{\itemsep}{0.2em}
-        \item Browser integration
-        \item Validate on more hardware (discrete TPM, fTPM)
-        \item Validate with more login managers
-      \end{itemize}
-    \end{column}
-
-    \begin{column}{0.48\textwidth}
-      \textbf{Security}
-      \begin{itemize}
-        \setlength{\itemsep}{0.2em}
-        \item Add biometrics as a second factor
-        \item Evaluate side channel analysis
-        \item Formally verify security
-        \item P-256 is broken; need TPM 2.0 firmware update for P-384
-      \end{itemize}
-    \end{column}
-  \end{columns}
+  \begin{itemize}
+    \setlength{\itemsep}{0.2em}
+    \item Browser integration
+    \item Validate on more hardware (discrete TPM, fTPM)
+    \item Validate with more login managers
+    \item Add biometrics as a second factor
+    \item Evaluate side channel analysis
+    \item Formally verify security
+    \item P-256 is broken; need TPM 2.0 firmware update for P-384
+  \end{itemize}
 \end{frame}
 
 % Conclusions
