@@ -121,7 +121,7 @@ def save_record(path, rec):
 
 def authenticate(user):
     require_root()
-    pwd.getpwnam(user)  # the user must exist
+    target_uid = pwd.getpwnam(user).pw_uid  # the target account must exist
     path, rec = load_record(user)
     cred = dict(rec)
     for k in ("cred_id", "pub_key", "user_handle"):
@@ -139,7 +139,8 @@ def authenticate(user):
     results = _call(
         "GetCredential",
         "ssa{sv}s",
-        ["", ORIGIN, {"public_key": Variant("s", json.dumps(options))}, APP_ID],
+        ["", ORIGIN, {"public_key": Variant("s", json.dumps(options)),
+                      "target_uid": Variant("u", target_uid)}, APP_ID],
     )
     resp = json.loads(results["public_key"].value["authentication_response_json"].value)
     resp["rawId"] = util.b64_decode(resp["rawId"])
@@ -166,7 +167,7 @@ def enroll(user):
     require_root()
     from dbus_next import Variant
 
-    pwd.getpwnam(user)  # the user must exist
+    target_uid = pwd.getpwnam(user).pw_uid  # the target account must exist
     user_handle = secrets.token_bytes(16)
     options = {
         "challenge": util.b64_encode(secrets.token_bytes(32)),
@@ -179,7 +180,8 @@ def enroll(user):
     results = _call(
         "CreateCredential",
         "sssa{sv}s",
-        ["", ORIGIN, "publicKey", {"public_key": Variant("s", json.dumps(options))}, APP_ID],
+        ["", ORIGIN, "publicKey", {"public_key": Variant("s", json.dumps(options)),
+                                   "target_uid": Variant("u", target_uid)}, APP_ID],
     )
     resp = json.loads(results["public_key"].value["registration_response_json"].value)
     ad = webauthn.verify_create_response(resp, options, ORIGIN)

@@ -51,6 +51,7 @@ VT_SYSFS = os.environ.get("CREDSD_VT_SYSFS", "/sys/class/tty/tty0/active")
 VT_DRYRUN = os.environ.get("CREDSD_VT_DRYRUN") == "1"
 VT_ACTIVATE = 0x5606  # linux/vt.h
 PIN_ATTEMPTS_EXHAUSTED = 0x80000007
+ACCOUNT_PIN_ATTEMPTS_EXHAUSTED = 0x8000000B
 UNKNOWN_ATTEMPTS = (1 << 32) - 1
 MAX_PIN_BYTES = 4096
 
@@ -122,7 +123,7 @@ class Prompt:
                 termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
             else:
                 termios.tcflush(fd, termios.TCIFLUSH)
-            os.write(fd, text.encode())
+            os.write(fd, b"\033[2J\033[H\033[0m" + text.encode())
             while not self.cancel.is_set():
                 remaining = self.deadline - time.monotonic()
                 if remaining <= 0:
@@ -151,7 +152,7 @@ class Prompt:
         try:
             fd = os.open(TTY, os.O_WRONLY | os.O_NOCTTY)
             try:
-                os.write(fd, text.encode())
+                os.write(fd, b"\033[2J\033[H\033[0m" + text.encode())
             finally:
                 os.close(fd)
         except OSError as e:
@@ -306,7 +307,12 @@ class TtyUi:
             if m == "NotifyCeremonyCompleted":
                 self.end_session(session, "  -> done\r\n")
             elif m == "NotifyErrorOccurred":
-                detail = "authenticator PIN locked out" if msg.body[1] == PIN_ATTEMPTS_EXHAUSTED else _plain(msg.body[1:])
+                if msg.body[1] == PIN_ATTEMPTS_EXHAUSTED:
+                    detail = "TPM-wide PIN lockout"
+                elif msg.body[1] == ACCOUNT_PIN_ATTEMPTS_EXHAUSTED:
+                    detail = "this account reached its PIN failure limit"
+                else:
+                    detail = _plain(msg.body[1:])
                 self.end_session(session, f"  -> error: {detail}\r\n")
             elif m == "NotifyNeedsPin" and not prompt.pin_pending:
                 prompt.pin_pending = True

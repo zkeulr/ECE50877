@@ -195,16 +195,32 @@ initial provisioning. For a fresh simulator on port 2321:
 ```bash
 sudo -u credentialsd-tpm env STATE=/var/lib/credentialsd-tpm \
   TPM2PYTSS_TCTI=swtpm:host=127.0.0.1,port=2321 \
+  /usr/bin/python3 -I /usr/local/lib/credsd-tpm/tpm_provisioning.py configure-lockout
+sudo -u credentialsd-tpm env STATE=/var/lib/credentialsd-tpm \
+  TPM2PYTSS_TCTI=swtpm:host=127.0.0.1,port=2321 \
   /usr/bin/python3 -I /usr/local/lib/credsd-tpm/tpm_provisioning.py provision
 sudo systemctl start credentialsd-system.service
 ```
 
 The broker starts the TPM service and the tty8 UI. The prompt asks for
 approval first, then requests a hidden PIN. An empty PIN submission cancels
-the request. The broker defaults to the PAM helper's current RP ID,
+the request. PAM sends the target account UID with each request; credentialsd
+accepts it only from the configured root PAM origin and keeps TPM records and
+logical PIN failure counts under that UID's private state directory. TPM
+dictionary-attack lockout remains device-wide. The broker defaults to the PAM helper's current RP ID,
 `example.com`. If the helper uses a different RP, set the same
 `CREDSD_PAM_RP_ID` in `/etc/credentialsd/broker.env`. Enable the broker at
 boot once its TPM endpoint is available at boot.
+
+Root can call the broker's `xyz.iinuwa.credentialsd.TpmManagement1` interface
+at `/xyz/iinuwa/credentialsd/TpmManagement` for `Provision`, `ChangePin`,
+`Revoke`, `AdministratorReset`, `Deprovision`, `Status`, and `SelfTest`. PIN values for
+`ChangePin` are Unix file descriptors. A normal PIN change preserves enrolled
+keys; administrator reset deletes the account's TPM keys and broker records,
+so that account must enroll again. `Deprovision` additionally removes the
+account's broker state directory; later use starts with an empty account and
+requires enrollment. These lifecycle methods are root-only and write audit
+events without PIN values.
 
 ## Use
 

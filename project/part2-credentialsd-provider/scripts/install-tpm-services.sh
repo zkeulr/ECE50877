@@ -22,6 +22,9 @@ if ! /usr/bin/python3 -I -c 'import cryptography, dbus_next, tpm2_pytss' ||
 fi
 
 install -D -m 0755 "$part2_dir/build/credentialsd-system" /usr/local/libexec/credentialsd-system
+install -D -m 0644 \
+  "$part2_dir/src/credentialsd/doc/xyz.iinuwa.credentialsd.Credentials.xml" \
+  /usr/local/share/credentialsd/xyz.iinuwa.credentialsd.Credentials.xml
 install -d -m 0755 "$lib_dir" /etc/credentialsd
 install -m 0644 "$part2_dir/src/credentialsd-tpm-backend/service.py" \
   "$project_dir/part4-tpm-provisioning/tpm_provisioning.py" \

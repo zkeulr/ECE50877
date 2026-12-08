@@ -42,7 +42,7 @@ if [ -f "$BUILD_DIR/meson-private/coredata.dat" ]; then
   setup_args+=(--reconfigure)
 fi
 meson setup "${setup_args[@]}" -Dprofile=development -Dfeature_daemon=enabled \
-  -Dfeature_gui=disabled -Dfeature_demo_client=disabled -Dfeature_web_extension=disabled \
+  -Dfeature_gui=disabled -Dfeature_demo_client=disabled -Dfeature_web_extension=enabled \
   "$BUILD_DIR" "$CREDSD_SRC"
 
 say "building credentialsd"
