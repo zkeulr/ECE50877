@@ -273,15 +273,13 @@
       \textbf{Engineering}
       \begin{itemize}
         \setlength{\itemsep}{0.2em}
-        \item Wire the TPM service into credentialsd; today it is a separate API/CLI path.
-        \item Protect \texttt{lockout.auth} (TPM-sealed or policy-bound) so disk theft cannot reset DA.
-        \item Bind the PIN-change policy to \texttt{PolicyAuthValue}, so the TPM, not only the service, requires the old PIN.
-        \item Validate on more hardware (discrete TPM, fTPM) and run libtpms/swtpm in CI.
+        \item Browser integration
+        \item Validate on more hardware (discrete TPM, fTPM)
       \end{itemize}
     \end{column}
 
     \begin{column}{0.48\textwidth}
-      \textbf{Security and scope}
+      \textbf{Security}
       \begin{itemize}
         \setlength{\itemsep}{0.2em}
         \item Add biometrics as a second factor
@@ -297,7 +295,6 @@
 
 \begin{frame}
   \frametitle{Conclusions}
-  \framesubtitle{Claims and limits}
   \footnotesize
 
   \begin{columns}[T]
@@ -327,7 +324,7 @@
 
   \vspace{-0.35em}
   \begin{block}{Takeaway}
-    The private key never leaves the TPM, and every signature needs the PIN policy.
+    The private key never leaves the TPM, and every signature needs the PIN
   \end{block}
 \end{frame}
 
