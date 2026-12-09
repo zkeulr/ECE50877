@@ -1,13 +1,20 @@
 \section{Background}
-
-Use this section to provide any background the reader 
-needs to know in order to understand
-the rest of the paper. For example, if you are building 
-a system that uses specific cryptographic protocols,
-introduce and define them here.
-
-Passkeys
-TPMs: TPM, TPM 2.0 spec, policies, provider/helper
-Dbus
-credentialsd
-PAM
+Our implementation uses the following components:
+\paragraph{Passkeys:}  FIDO2/WebAuthn credentials that allow 
+passwordless and secure logins, designed for applications. 
+The device creates a public-private keypair, shares the public 
+key with the application, and signs random challenges to prove 
+ownership of the private key instead of authenicating via 
+password. 
+\paragraph{D-Bus:} allows communication between multiple 
+processes running concurrently on a machine, e.g. KDE
+Connect notifies VLC media player of an incoming call.
+\paragraph{Linux Pluggable Authentication Modules (PAM):}
+popular modular authentication libary.
+\paragraph{TPM:} provides hardware-bound secure generation 
+of cryptographic keys. In 2.0 compliant TPMs, 
+keys can have attached 
+policy digests which permit the key to be used only 
+when specified conditions are met (e.g. Secure Boot enabled, exporting
+keys disallowed, or lockout enforced after $n$ incorrect PINs).
+\paragraph{\texttt{credentialsd}:} unified Linux passkey API.
