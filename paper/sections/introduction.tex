@@ -12,3 +12,35 @@ The components are:
     \item Idea
     \item Proof
 \end{itemize}
+
+% Task
+This is Windows Hello and Apple Touch ID for Linux. 
+It allows users to login with a PIN securely, and 
+opens the door to integrate biometric and facial 
+recognition later. 
+
+% SotA
+
+PINPAM 
+Virtual CTAP2 WebAuthn Authenicator
+On Linux specifically, credentialsd, PAM modules, Howdy, etc. 
+
+% Flaws
+
+PINPAM: Flawed TPM lockout construction: root can replace the PIN
+index.
+Virtual CTAP2 WebAuthn Authenticator: software FIDO2
+authenticator without TPM-bound key protection.
+
+% Figures 
+% None I can think of. Maybe the flow of how it'll work?
+% Using TikZ like a civilized person, ofc
+% Super boring but hey what can you do
+
+% Idea 
+We solve this by integrating the TPM with the credentialsd etc etc. 
+Can take this from the slides. 
+
+% Proof
+Show that it works (it does). Say how we evaluate it and baselines 
+and how it was tested. 
