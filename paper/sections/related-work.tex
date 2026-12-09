@@ -1,6 +1,5 @@
 \section{Related work}
 
-
 \subsection{Technical Report on a Virtual CTAP2 WebAuthn Authenticator~\cite{culnane2021virtualctap2webauthn}}
 
 This technical report covers the development of the associated open source
@@ -35,8 +34,6 @@ Their conclusion states they want to
 or biometrics" just as we're doing. In fact, Intel has
 discontinued SGX
 so the credential manager must be migrated to a TPM anyway.
-
-
 
 \subsection{Formal Analysis of the TPM and FIDO}
 
@@ -92,7 +89,6 @@ Architecture (IMA) alongside the TPM to gather all the information needed to val
 that is currently running. One thing this paper fails to include is being able to stop the kernel if an error is detected in integrity measurement, or ideally, a self-healing procedure if 
 integrity is compromised. While we can use this as a base for verified boot, we would have to 
 combine this idea with something like dm-verity in Linux to make this a complete solution.
-
 
 \subsection{Attacks against FIDO authenticators}
 
