@@ -1,0 +1,22 @@
+% If we choose to cite anything in the abstract 
+% we do have the responsibility of providing 
+% the reference within the body, e.g.
+% We extend upon the results of Smith 
+% [Journal of Very Important Results, 1, 374 (2012)] 
+% to include the effects of a doohickey.
+\begin{abstract}
+    Linux lacks native support for binding user credentials to
+    hardware. Windows Hello and Apple Touch ID allow a PIN
+    to unlock keys that never leave a Trusted Platform Module
+    (TPM), with built-in rate limiting for PIN guesses. Linux
+    users are forced to rely on external security tokens or soft-
+    ware password managers whose secrets reside on disk and
+    can be accessed by an attacker who compromises the running
+    system. This omission is inexcusable, especially when most
+    distributions already have the requisite components: TPM
+    support, Pluggable Authentication Modules (PAM) and Fast
+    IDentity Online 2 (FIDO2) over DBus. We design and evalu-
+    ate a Linux authenticator that keeps passkey signing keys in
+    the TPM, protected by a PIN and a hardware-enforced lockout
+    policy.
+\end{abstract}
