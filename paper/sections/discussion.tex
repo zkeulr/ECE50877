@@ -1,4 +1,35 @@
 \section{Discussion}
+% Discuss key findings, any limitation of the work (related to assumptions,
+% methodology, practicality, etc), and directions for future work.
 
-Add a section to discuss any limitation of the work (related to assumptions, methodology,
-practicality, etc), and directions for future work.
+% Key findings, copied from conclusion
+We have successfully developed a TPM-backed PIN login for Linux. Passkey signing
+keys stay in the TPM, are gated by a user PIN, and are used for login through a
+PAM consumer built on \texttt{credentialsd}. The PIN is entered on a hardened
+credential entry pathway that isolates input on a dedicated virtual console.
+With the pre-existing pieces for hardware-bound login on Linux integrated,
+Linux can now offer login comparable to that of Windows Hello and Touch ID.
+
+%%%%% Everything below was expected results and challenges
+
+\paragraph{TPM Restrictions} When access to the TPM is restricted, as discussed in \cite{shakevsky2022trust}, we expect that other applications that rely on the TPM may fail. The alternatives are both problematic:
+
+\begin{enumerate}
+    \item A newly designed API for cryptographic operations, similar to those available on Windows and iOS. Developing such an API is a substantial task beyond the scope of an independent research project and should involve consultation and collaboration with stakeholders in the Linux ecosystem.
+    \item A virtual TPM interface backed by the real TPM, allowing applications to continue using the existing TPM API. However, this approach is also complex and susceptible to implementation bugs.
+\end{enumerate}
+
+
+\paragraph{Kernel key combination} On Windows, requiring users to press \texttt{Ctrl + Alt + Delete} before responding to User Account Control (UAC) prompts helps because it is a kernel-protected key combination. The combination launches the authentication prompt in the Secure Desktop, which cannot be intercepted by ordinary applications running in the user's Desktop. We have attempted to replicate this model, and do reap some of the benefits, but we do not have ready access to a kernel-protected key combination. We also note that when switching VT in Linux using logind, a handshake is required as the active session must relinquish control of system resources such as the GPU and audio devices. This can lead to significant latency and an impact to the user experience. In the benign case, music may stop playing. In a worse case, video processing pipelines may unexpectedly stop or possibly timeout the PIN entry if they refuse to stop.
+
+To go one step further, before the credential prompt is launched, the user can make use of a little known Linux feature called the Secure Attention Key (SAK). The SAK is a security tool that is provided as protection against Trojan password capturing programs \cite{Morton_2001}. It works by killing all programs at the kernel level in the current \texttt{tty}, if they are non-daemon processes.
+
+\paragraph{Boot path} Consider what happens when the boot path is no longer trusted, an assumption we made. A module could be installed to record the user PIN. However, so long as the user does not enter the PIN, use of the key pair stored in the TPM for signing will not be possible. We have not determined an effective way to mitigate this issue. Similar protection applies in the case of root access. An attacker with root privileges can trivially record an entered PIN. Again, the key pair stored in the TPM cannot be used for signing until the user enters the PIN on the compromised system. In the boot path compromise, gating on PCRs (measured boot) may be too brittle to OS updates; Windows does not apply PCR protection in Windows Hello, based on our measurements of Windows in a Virtual Machine.
+
+\paragraph{Domain Name} As mentioned, WebAuthn specifications mandate that a relying party is bound to a specific domain name. This naturally makes sense in the context of the web, but when we co-opt \texttt{credentialsd} for local use, this is not ideal. Here we use \texttt{example.com}, but perhaps an unregistrable domain name such as \texttt{.local} (which could overlap with mDNS) or \texttt{.internal} may be a better choice. We identify that there is a possibility of an attack in which the attacker presents \texttt{credentialsd} with this reserved domain name, but due to the random challenges, this alone would not allow a forged token to be presented to the PAM module.
+
+
+
+
+% TALK ABOUT P256
+\paragraph{Cryptography} Recent developments in the cryptography space suggest that the strength of the P256 scheme may be weaker than expected. Whether this development holds or not, we highlight that the TPM will lag behind a break in a cryptographic protocol, as it requires vendors to release patches. In the worst case, the TPM would not be able to receive an update. If the device is in possession of the user, clearing the TPM may be sufficient. Firmware updates to the TPM generally require the TPM to be cleared.

@@ -1,22 +1,3 @@
-% If we choose to cite anything in the abstract 
-% we do have the responsibility of providing 
-% the reference within the body, e.g.
-% We extend upon the results of Smith 
-% [Journal of Very Important Results, 1, 374 (2012)] 
-% to include the effects of a doohickey.
 \begin{abstract}
-    Linux lacks native support for binding user credentials to
-    hardware. Windows Hello and Apple Touch ID allow a PIN
-    to unlock keys that never leave a Trusted Platform Module
-    (TPM), with built-in rate limiting for PIN guesses. Linux
-    users are forced to rely on external security tokens or soft-
-    ware password managers whose secrets reside on disk and
-    can be accessed by an attacker who compromises the running
-    system. This omission is inexcusable, especially when most
-    distributions already have the requisite components: TPM
-    support, Pluggable Authentication Modules (PAM) and Fast
-    IDentity Online 2 (FIDO2) over DBus. We design and evalu-
-    ate a Linux authenticator that keeps passkey signing keys in
-    the TPM, protected by a PIN and a hardware-enforced lockout
-    policy.
+    Linux lacks support for binding user credentials to a hardware root of trust and lacks a unified framework to use hardware-bound credentials to log into a system. Although a hardware-backed key can protect private material from extraction, a software entry prompt through which authorization is obtained is still vulnerable. To address these issues, we consider a provider interface backed by a hardware security module, in this case, a Trusted Platform Module (TPM), and the consumption of this credential for Linux login. We also construct a hardened credential entry pathway, using the isolation provided by systemd for virtual consoles and a strictly sandboxed credential prompt to prevent other processes currently running on a graphical desktop from snooping on inputs from the user. We extend credentialsd, a passkey mediator that works over D-Bus, by setting up a TPM provider and a PAM consumer to work in unison with the hardened credential prompt. By combining all of these ideas, we present a stronger, more integrated solution, in which users have the convenience of shorter PINs without the need for long passwords.
 \end{abstract}

@@ -1,41 +1,34 @@
 \documentclass[letterpaper,twocolumn,10pt]{article}
 \usepackage{usenix2019_v3}
+\usepackage{xurl}
 
+% to be able to draw some self-contained figs
 \usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
 \usepackage{amsmath}
-\usepackage{filecontents}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{placeins}
 
-% Sections
-% Abstract
-% Introduction
-% Background
-% Methodology
-% Evaluation
-% Discussion
-% Related work
-% Conclusion
-% References
-
+%-------------------------------------------------------------------------------
 \begin{document}
-
-%don't want date printed~
-\date{}
+%-------------------------------------------------------------------------------
 
 % make title bold and 14 pt font (Latex default is non-bold, 16 pt)
-\title{\Large \bf TPM-Protected Passkey Login on Linux}
+\title{\Large \bf TPM-Protected PIN Login on Linux}
 
 \author{
-    {\rm Aayuman Ghangurde}\\
-    Purdue University
-    \and
-    {\rm Sai Palaparthi}\\
-    Purdue University
-    \and
-    {\rm Rakib Ahsan}\\
-    Purdue University
-    \and
-    {\rm Zeke Ulrich}\\
-    Purdue University
+  {\rm Rakib Ahsan}\\
+  Purdue University
+  \and
+  {\rm Aayuman Ghangurde}\\
+  Purdue University
+  \and
+  {\rm Sai Palaparthi}\\
+  Purdue University
+  \and
+  {\rm Zeke Ulrich}\\
+  Purdue University
 }
 
 \maketitle
@@ -53,9 +46,9 @@
 \bibliographystyle{plain}
 \bibliography{\jobname}
 
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%-------------------------------------------------------------------------------
 \end{document}
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%-------------------------------------------------------------------------------
 
 %%  LocalWords:  endnotes includegraphics fread ptr nobj noindent
 %%  LocalWords:  pdflatex acks

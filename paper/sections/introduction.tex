@@ -1,46 +1,94 @@
 \section{Introduction}
-Follow the instructions in the uploaded document on “how to write the introduction”. Make
-sure your introduction section includes all the components specified on page 8. You can start from the
-problem statement previously submitted. A good introduction should be at least one page.
-
-The components are:
-\begin{itemize}
-    \item Task
-    \item SotA
-    \item Flaw
-    \item Figures
-    \item Idea
-    \item Proof
-\end{itemize}
+% task
+% state-of-the-art
+% flaw in state-of-the-art
+% your idea/solution
+% proof it works - still needs done
 
 % Task
-This is Windows Hello and Apple Touch ID for Linux. 
-It allows users to login with a PIN securely, and 
-opens the door to integrate biometric and facial 
-recognition later. 
 
-% SotA
+Our Linux authenticator gates passkeys in the TPM with a PIN to allow secure logins comparable to Windows Hello and Touch ID. Consumer devices have shifted to storing credentials in dedicated security modules, and hardware-backed authentication has been available on mainstream platforms since 2015 \cite{windowshello}.
+Windows Hello unlocks TPM-resident keys with a short
+PIN protected by hardware-enforced lockout \cite{windowshello}, and
+Apple's Touch ID does the same with the Secure Enclave \cite{touchid}.
+In both cases the keys never leave the hardware, and the hardware rate-limits PIN guesses.
 
-PINPAM 
-Virtual CTAP2 WebAuthn Authenicator
-On Linux specifically, credentialsd, PAM modules, Howdy, etc. 
+Linux has no native support for binding user credentials to hardware. Its users rely on external security tokens or on software password managers whose secrets sit on disk, where an attacker who compromises the running system could read them while they are unlocked for use. Authentication on Linux also has no hardware-backed rate limiting. Most distributions already ship the components needed to close this gap: TPM support and Pluggable Authentication Modules (PAM).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, align=center, font=\scriptsize,
+                text width=2.2cm, inner sep=2pt, minimum height=7mm},
+    arr/.style={{Latex[length=1.5mm]}-{Latex[length=1.5mm]}, thick, font=\scriptsize}
+  ]
+  \node[box] (pam) {PAM\\\texttt{login}};
+  \node[box, below=6mm of pam] (helper) {TPM helper\\\texttt{credsd\_pam.py}};
+  \node[box, below=6mm of helper] (cd) {\texttt{credentialsd}};
+  \node[box] (entry) at (-2.2,-3.5) {Credential entry\\\texttt{tty8} prompt};
+  \node[box] (provider) at (2.2,-3.5) {TPM provider};
+  \node[box] (tpm) at (0,-4.7) {TPM};
+
+  \draw[arr] (pam) -- (helper);
+  \draw[arr] (helper) -- (cd);
+  \draw[arr] (cd.south west) -- (entry.north);
+  \draw[arr] (cd.south east) -- (provider.north);
+  \draw[arr] (provider.south) -- (tpm.east);
+\end{tikzpicture}
+\caption{System Overview. A login request from PAM is mediated by the TPM helper and \texttt{credentialsd}, which collects the PIN through the hardened credential prompt and obtains a signature from the TPM provider.}
+\label{fig:sysdiagram}
+\end{figure}
+
+The Linux community has consistently progressed toward this security-convenience frontier, and we are
+well positioned to at last reach it.
+\texttt{credentialsd} offers a D-Bus mediator
+through which applications can discover and use credential providers.
+The PINPAM module brings PIN
+authentication to logins.
+Recent research \cite{culnane2021virtualctap2webauthn} has
+demonstrated
+the viability of TPM-secured PIN login on Linux.
 
 % Flaws
+However, existing work is incomplete and does not yet provide
+the security and convenience to which consumers are accustomed.
+For instance,
+\cite{culnane2021virtualctap2webauthn} provides software FIDO2 authentication
+without TPM-bound key protection. PINPAM~\cite{pinpam}
+has a flawed TPM lockout wherein root can replace the PIN index. % and this allows what?
+No project completely offers a secure Linux equivalent
+to mainstream consumer platforms.
+Four problems in the Linux ecosystem explain why. Use of the TPM is largely limited to secure and measured boot. Applications have no agreed way to share the TPM. There is no API through which unprivileged users can use credentials stored in the TPM. And there is no trusted pathway for entering a credential.
 
-PINPAM: Flawed TPM lockout construction: root can replace the PIN
-index.
-Virtual CTAP2 WebAuthn Authenticator: software FIDO2
-authenticator without TPM-bound key protection.
-
-% Figures 
-% None I can think of. Maybe the flow of how it'll work?
-% Using TikZ like a civilized person, ofc
-% Super boring but hey what can you do
-
-% Idea 
-We solve this by integrating the TPM with the credentialsd etc etc. 
-Can take this from the slides. 
+% Solution
+Our task therefore is to integrate these
+building blocks into an authentication
+mechanism on par with the
+proprietary state-of-the-art.
+We propose integrating \texttt{credentialsd}, a TPM passkey provider, a PAM passkey consumer, and a hardened credential entry pathway.
+We have done so, with novel features including:
+\begin{itemize}
+    \item The credential provider-agnostic login module allows users to authenticate using either a hardware security token (e.g., a YubiKey) or, as proposed in this work, a TPM-backed passkey.
+    \item A secure prompt for entering text data, with authentication results securely proxied back to the program requesting authentication.
+\end{itemize}
 
 % Proof
-Show that it works (it does). Say how we evaluate it and baselines 
-and how it was tested. 
+In a root session, we had the TPM provider create a
+signing key within the TPM, gated the key with a user-provided PIN,
+set up the policy to secure the key in the TPM, invoke the PAM
+module from the login session, securely verify the PIN, and
+authenticate the user through \texttt{credentialsd} and PAM.
+We evaluate the result in two ways. First, we compare which processes can access keyboard input in the trusted credential entry pathway with those that can in a typical graphical environment. Second, we compare credentials stored in the TPM with those protected by the standard password file, \texttt{/etc/shadow}.
+Evaluation demonstrated this integration was successful within the
+security assumptions, but offers much weaker guarantees when
+these assumptions are violated (e.g. untrusted boot path,
+compromised root, insecure TPM).
+% TODO: screenshots of evaluation would be nice here
+
+We ask three research questions.
+
+\paragraph{RQ1} Given current implementations of Linux desktop environments, is a secure credential-entry pathway possible? If so, to what extent and which attacks can it prevent?
+
+\paragraph{RQ2} Can a secure interface be designed to act as a FIDO credential provider over the DBus protocol, backed by a TPM and gated by a user PIN?
+
+\paragraph{RQ3} Can a consumer of this credential provider be securely integrated into Linux PAM for user login?

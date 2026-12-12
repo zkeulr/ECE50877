@@ -1,5 +1,17 @@
 \section{Conclusion}
 
-Add a paragraph or two summarizing the insights that you obtained from working on the
-project, and suggestions you have on what future research should focus on. This is not a summary of your
-work, but the conclusions you arrived at as a result of your work.
+We have successfully developed a TPM-backed PIN login for Linux. Passkey signing
+keys stay in the TPM, are gated by a user PIN, and are used for login through a
+PAM consumer built on \texttt{credentialsd}. The PIN is entered on a hardened
+credential entry pathway that isolates input on a dedicated virtual console.
+With the pre-existing pieces for hardware-bound login on Linux integrated,
+Linux can now offer login comparable to that of Windows Hello and Touch ID.
+
+Future work is needed to port this solution to different login managers,
+browsers, and TPM 2.0 implementations (iTPMs, fTPMs, vTPMs). The use of
+biometrics as a second factor is a tractable research direction with
+promising prior work, e.g. Howdy \cite{howdy}.
+Side channel analysis and formal verification would provide consumers with
+confidence that this login method satisfies its security promises.
+TPM manufacturers are encouraged to future-proof via transition to post-quantum
+cryptography and away from the potentially broken P-256 encryption standard.

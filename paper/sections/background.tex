@@ -1,20 +1,25 @@
 \section{Background}
-Our implementation uses the following components:
-\paragraph{Passkeys:}  FIDO2/WebAuthn credentials that allow 
-passwordless and secure logins, designed for applications. 
-The device creates a public-private keypair, shares the public 
-key with the application, and signs random challenges to prove 
-ownership of the private key instead of authenicating via 
-password. 
-\paragraph{D-Bus:} allows communication between multiple 
-processes running concurrently on a machine, e.g. KDE
-Connect notifies VLC media player of an incoming call.
-\paragraph{Linux Pluggable Authentication Modules (PAM):}
-popular modular authentication libary.
-\paragraph{TPM:} provides hardware-bound secure generation 
-of cryptographic keys. In 2.0 compliant TPMs, 
-keys can have attached 
-policy digests which permit the key to be used only 
-when specified conditions are met (e.g. Secure Boot enabled, exporting
-keys disallowed, or lockout enforced after $n$ incorrect PINs).
-\paragraph{\texttt{credentialsd}:} unified Linux passkey API.
+
+% - Linux Troubles
+
+% - D-Bus
+
+% - Credentialsd
+
+% - systemd sandboxing using cgroups
+
+% - pam
+
+\subsection{D-Bus}
+
+To allow secure IPC (Inter-Process Communication) between our services, we needed a service that would provide control over which processes are allowed to exchange data amongst themselves. Fortunately, most Linux distributions already come with a solution for this. D-Bus is the standard IPC mechanism on Linux~\cite{dbus-intro} and offers two options through which software can communicate~\cite{dbus-daemon}. The first option is the system bus, which can be used by all users and processes on the system, provided they have access. The other option is the session bus, which is limited to processes running in the same desktop session for an unprivileged user with the same access restrictions.
+
+These access restrictions are enforced with the D-Bus permission system. This permission system is not fine-grained, but it provides enough control to restrict which processes can create and communicate with each other. In order to understand the D-Bus permission system, we need to understand how D-Bus allows processes to communicate. Every connection to the bus is identified with a unique bus name, and it can also own a well-known bus name, which is a reverse domain name like \texttt{com.example.name}~\cite{dbus-spec}. The unique bus names are immutable and are guaranteed to remain unchanged until the connection is closed. Additionally, unique bus names cannot be reused during the bus lifetime, even after the connection is closed~\cite{dbus-spec,dbus-intro}.
+
+Using these bus names, we can define a set of connection rules for each bus that we want to create. D-Bus policy files are written in XML~\cite{dbus-daemon}, and we can set permission scopes on the basis of a context (i.e. \texttt{default} or \texttt{mandatory}), per-user, or per-group. The permissions themselves can be either a whitelist or a blacklist. The system allows setting permissions within these scopes for ownership of a bus name, whether the bus messages can be viewed by external processes, and whether receiving and sending is allowed for a given process~\cite{dbus-daemon}.
+
+\subsection{credentialsd}
+
+Now that we have a way for our services to communicate, we need a mediator to help communicate with various parts of the authentication flow in a simple and efficient way. This is where \texttt{credentialsd} comes in. Credentialsd is a reference implementation of an API to mediate access to credentials via D-Bus that is written in Rust~\cite{credentialsd,linux-credentials}. It divides the authentication flow into two categories: providers and consumers. Providers can include devices like TPMs~\cite{tpm2}, Yubikeys, CTAP (Client to Authenticator Protocol)~\cite{ctap} authenticators, and BLE (Bluetooth Low Energy) authenticators~\cite{linux-credentials}. Consumers can include a web browser or in our case, PAM (Pluggable Authentication Modules)~\cite{samar1995pam} used for Linux user authentication.
+
+In addition to the base API that \texttt{credentialsd} provides, it also includes a reference implementation for a UI to let users choose a method of authentication and collect user credentials, which is also written in Rust~\cite{credentialsd}. In other words, it is an interface for the user. It relays this information back to the main process via D-Bus. It was mainly designed for use in a graphical environment and does not have much support in a console-based environment.

@@ -1,4 +1,93 @@
 \section{Evaluation}
 
-Present your results here and use tables or plots as appropriate. Make sure to discuss any
-result/table/plot you add, interpret the results, and provide explanations or justifications.
+\subsection{User Experience}
+
+TPM Provisioning is not smooth. Root needs to run initial provisioning scripts. For PIN setting and rotation, further root scripts are required. We did not integrate completely into the overall desktop environment experience, so the entry prompt remains blank when the user attempts to log in with a graphical interface, with no instructions to tell the user to switch to \texttt{tty8}. However, if the user manages to switch to the new TTY, the login will work as expected.
+
+In this exercise we used GNOME's GDM. GDM allows for extensive customization using JavaScript scripting, which would make the graphical login experience smoother, allowing for feedback from \texttt{credentialsd}. Other login managers are less conducive to credential entry customizations. Should credentialsd rise in popularity, it may be worthwhile to consider proposing patches to other commonly used graphical login managers.
+
+When credential entry is attempted through a console, the experience is a little smoother, where the user can simply press \texttt{Ctrl + Alt + Delete} after entering their username, which automatically switches them to \texttt{tty8}. After authentication is complete, they are automatically switched back to the original \texttt{tty} that they were using for login.
+
+% \begin{figure}[t]
+%     \centering
+%     \begin{subfigure}{\columnwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{images/image.png}
+%         \caption{GDM During PIN Entry}
+%         \label{fig:gdmpinentry}
+%     \end{subfigure}
+
+%     \vspace{2mm}
+
+%     \begin{subfigure}{\columnwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{images/image2.png}
+%         \caption{GDM During Password Entry}
+%         \label{fig:gdmpasswordentry}
+%     \end{subfigure}
+
+%     \caption{User interface comparison.}
+%     \label{fig:comparison}
+% \end{figure}
+
+% \begin{figure}
+%     \begin{subfigure}{\columnwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{images/tty8.png}
+%         \caption{Console Login Interface}
+%         \label{fig:clilogin}
+%     \end{subfigure}
+
+%     \vspace{2mm}
+
+%     \begin{subfigure}{\columnwidth}
+%         \centering
+%         \includegraphics[width=\linewidth]{images/image2.png}
+%         \caption{PIN Entry Prompt}
+%         \label{fig:clipwdentry}
+%     \end{subfigure}
+
+%     \caption{Command line interface comparison.}
+% \end{figure}
+
+\subsection{Secure Credential Entry}
+
+In this section, we directly answer the facets of \textbf{RQ1}. For this implementation, \texttt{tty8} was arbitrarily chosen (except for \texttt{tty0}, left aside for the login manager and the initial text mode login). In this session, the user experience is not optimal; the user might accidentally start entering the PIN early, and there is no feedback as to the length of the PIN.
+
+When we analyze the security of the design, we find that it represents a notable improvement over the baseline. Due to the strict sandboxing implemented for the prompt, the credentials that the user provides have a much lower chance of being leaked and the user can be reasonably confident that their credentials only make it to \texttt{credentialsd}.
+
+Additionally, the text mode VT generally has fewer processes running, and more specifically, fewer processes that might somehow receive text input, either from the kernel or from IPC. For example, no X11 or Wayland service is running to forward keyboard input to GUI libraries. Accessibility frameworks are also not running. Overall, the attack surface is reduced.
+
+\subsection{D-Bus Lockdown}
+
+By making use of the coarse-grained permission system provided by D-Bus, we were able to limit which processes were allowed to interact with the D-Bus interface that we use to relay credentials back to \texttt{credentialsd}. We tested our permissions by attempting to use passkeys from Firefox. When Firefox tries to access the \texttt{credentialsd} interface as normal, it fails with the error \texttt{Sender is not authorized to send message.}. When we check the logs for more details, we see that \texttt{credentialsd} and D-Bus reject Firefox's request to communicate over our secure channel:
+
+\begin{verbatim}
+WARN credentialsd::gateway::dbus: App ID
+could not be verified. Rejecting request.
+claimed_app_id="org.mozilla.firefox"
+\end{verbatim}
+
+
+\subsection{TPM Lockout}
+
+Each failed authorization attempt on a DA-protected PIN NV index increments the fail counter. Once the \texttt{maxTries} limit is hit, the TPM
+will reject every authorization attempt against
+the PIN NV index. The counter decrements by one
+every \texttt{recoveryTime} seconds,
+allowing the user to try again.
+The countdown timer relies on the
+TPM clock, which only progresses
+while powered on. This result supports a positive answer to \textbf{RQ2}.
+
+% PUT IN DISCUSSION
+% On AMD-based PCs and some Intel PCs, the TPM lockout can be reset by attacker with physical access \cite{tpmlockoutbypass}. Additionally, the state directory and TPM device must be accessible only to the provider's account, or the lockout
+% protection is invalid.
+
+\subsection{Tampering with the Filesystem}
+
+We show that tampering with the filesystem is not immediately sufficient to bypass the system. This again provides support to \textbf{RQ2} showing that our interface is secured, and also that the integration into PAM is tight, supporting a positive result to \textbf{RQ3}.
+
+\paragraph{TPM Administration} Firstly, the implementation stores the TPM administrative secret for lockout reset in \texttt{/var/lib/credentialsd-tpm/lockout.auth} for debugging purposes only. This file must not be stored on the filesystem in production, as it is not needed for enrollment nor signing.
+
+\paragraph{PAM} The PAM module uses a file stored in \texttt{/etc/credsd-pam/<user>.json}, which is the trusted binding between a user and the public key of the credential. The PAM module requires that this file be root-owned, and non-writable outside of root, and rejects auth attempts otherwise. If the file is somehow still modified, authentication would still fail; the response to the PAM module's challenge would still be a signature from the correct key. The attacker would need to further compromise the TPM provider or \texttt{credentialsd} to match the signature to the modified public key in the JSON file. In the case of a local user with credentials to the system, the victim's account's JSON file could be altered to contain the public key of the attacking user. However, this again would not immediately bypass the system, as the TPM provider will check the user that initiated the request to select the TPM key for signing. The PAM module provides this information.

@@ -1,7 +1,217 @@
 \section{Methodology}
 
-Include your threat model and describe your methodology and implementation in detail.
-Start with a high level description of your approach, and then dive into details of various components. Use
-diagrams and figures freely. Add diagrams and figures to explain the system or approach as appropriate.
-app.diagrams.net is a good tool for creating high-quality diagrams. A good methodology section should be
-at least 2 pages.
+\paragraph{Threat Model}
+
+We assume that there are no backdoor or supply chain attacks and that communication between the CPU and the TPM is resistant to tampering and snooping. We also assume that the TPM has an internal clock or a similar mechanism capable of enforcing timeouts, which is itself resistant to tampering.
+
+We develop our construction under the following assumptions:
+
+\begin{itemize}
+    \item The TPM is TPM 2.0 compliant.
+    \item The boot path is trusted (secure boot and measured boot have already been implemented in Linux systems \cite{lanzaboote}).
+    \item The OS is not compromised during key enrollment and modification operations.
+    \item The graphical environment may leak keyboard input to user processes running in the same session.
+\end{itemize}
+
+\paragraph{Attacker Goal}
+The attacker aims to gain persistent and unauthorized access to the system and the victim's passkeys through passwordless (i.e., PIN-based) authentication. Additionally, the attacker may seek to extract passkeys for remote unauthorized use.
+
+\paragraph{Attacker Capabilities}
+The attacker is capable of executing brute-force attacks in probabilistic polynomial time (PPT). The attacker has temporary physical access to the victim's machine through evil maid attacks, in which an unattended device is compromised, or through other plausible scenarios, such as device theft or IT servicing \cite{11391923}. Other non-root users on the same system can be considered attackers. In the case of these users, they have login credentials to the system, but they do not have administrative privileges.
+
+
+In order to implement our solution, we identified four implementation parts:
+
+\begin{enumerate}
+    \item \textbf{Secure credential pathway:} First, we must investigate the input-routing mechanisms on Linux and their interactions with desktop environments. We must also restrict which processes can trigger the secure credential pathway.
+
+    \item \textbf{Restricting TPM access:} We must restrict communication with the TPM to privileged processes and implement a credential provider that interfaces with \texttt{credentialsd}. We must then verify that passkeys stored in the TPM can be used by \texttt{credentialsd} consumers (e.g., patched web browsers), initially without requiring a PIN.
+
+    \item \textbf{Passkey-backed logon:} We must investigate user logon using passkeys, with \texttt{credentialsd} serving as an interface to credential providers. This can initially be tested using software-backed providers before integration with the other components.
+
+    \item \textbf{TPM provisioning:} We must investigate the TPM API and implement a mechanism to gate access to signing keys using the user's PIN. We must also investigate how to protect PIN attempts against brute-force attacks.
+\end{enumerate}
+
+\subsection{System Overview}
+
+In a standard Linux system, the rate limits imposed by the login daemon are more easily bypassed than a hardware-enforced rate limit imposed by a hardware security module. Thus, for user convenience, a shorter PIN can be used when backed by strong rate limiting through a TPM.
+
+With this in mind, the overall system is constructed as outlined in figure \ref{fig:sysdiagram}. A typical request will originate from the PAM system, calling our TPM Helper to communicate a challenge with credentialsd. We request a PIN to be entered, which \texttt{credentialsd} in turn forwards to our Credential Entry mechanism. The result is returned to \texttt{credentialsd} and passed to the TPM Provider, which supplies the PIN to the TPM, and returns  the signed challenge, which finally is passed back to the TPM Helper, which returns a success or failure status code to PAM.
+
+
+\subsection{Hardened credential pathway}
+
+We consider how the hardened credential entry pathway improves the status quo. When using logind and switching to a VT (virtual terminal, or TTY), we identify that access to input devices is revoked from the previous VT and given to the new VT. We decided to use this as the underlying mechanism for our hardened credential entry pathway. When using logind and switching to a VT we identify three main mechanisms available to a non-root user. First, the Ctrl+Alt+F(N) shortcut. Second, a D-Bus call to logind. Third, an ioctl syscall to switch to a different VT.
+
+The Ctrl+Alt+F(N) shortcut should remain available to users. We have not rigorously verified, but we assume that only users at the keyboard can execute this. The D-Bus call to logind is also needed as desktop managers will use this to request logind to switch VT. However, the default policy allows for "inactive" (i.e. seats not in the foreground) to request a VT switch. We can implement a polkit policy to prevent a session from stealing the VT during credential entry. As for the syscall, SELinux policies can be implemented to disallow ioctl syscalls requesting a VT change.
+
+The hardened prompt itself, which runs on \texttt{tty8} needs to be unprivileged and strictly sandboxed to ensure maximum isolation, as shown in figure \ref{fig:credentryoverview}. The only actions that the prompt performs are taking in user input, making a syscall to generate a file descriptor in memory, and making a D-Bus call to relay the credentials back to \texttt{credentialsd}. With this in mind, we created a syscall filter to restrict its capabilities to the bare minimum. Additionally, it is only allowed to access \texttt{tty8} and no other console and does not have special superuser capabilities.
+
+
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, align=center, font=\scriptsize,
+                text width=3.1cm, inner sep=2pt, minimum height=7mm},
+    arr/.style={{Latex[length=1.5mm]}-{Latex[length=1.5mm]}, thick, font=\scriptsize}
+  ]
+  \node[box] (kbd) {User keyboard};
+  \node[box, below=6mm of kbd] (prompt)
+    {Prompt on \texttt{tty8}\\unprivileged $\cdot$ syscall-filtered};
+  \node[box, below=6mm of prompt] (cd) {\texttt{credentialsd}};
+  \node[box, below=6mm of cd] (provider) {TPM provider};
+  \node[draw, dashed, rounded corners, fit=(prompt), inner sep=2mm] {};
+  \node[font=\scriptsize, right=1mm of prompt] {sandbox};
+  \draw[arr] (kbd) -- (prompt);
+  \draw[arr] (prompt) -- node[right, font=\scriptsize]{D-Bus} (cd);
+  \draw[arr] (cd) -- (provider);
+\end{tikzpicture}
+\caption{Hardened Credential Entry Overview}
+\label{fig:credentryoverview}
+\end{figure}
+
+\subsection{TPM Provider}
+
+\paragraph{Credentialsd Patch} A look into the \texttt{credentialsd} architecture misled us into believing that additional providers could be supplied over a D-Bus interface, thus being symmetrical with the
+consumer side of \texttt{credentialsd}, as outlined in the high-level \texttt{credentialsd} figure \ref{fig:credsd}.
+
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners, align=center, font=\scriptsize,
+                text width=2.1cm, inner sep=2pt, minimum height=7mm},
+    arr/.style={{Latex[length=1.5mm]}-{Latex[length=1.5mm]}, thick, font=\scriptsize}
+  ]
+  \node[box] (ui) at (0,1.5) {User interface};
+  \node[box] (consumer) at (-2.5,0) {Consumers\\PAM, browser};
+  \node[box] (cd) at (0,0) {\texttt{credentialsd}};
+  \node[box] (provider) at (2.5,0) {Providers\\TPM, YubiKey};
+  \node[draw, dashed, rounded corners, fit=(cd)(provider), inner sep=3mm,
+        label={[font=\scriptsize]below:credentialsd process}] {};
+  \draw[arr] (ui) -- node[right, font=\scriptsize]{D-Bus} (cd);
+  \draw[arr] (consumer) -- (cd);
+  \draw[arr] (cd) -- (provider);
+\end{tikzpicture}
+\caption{Credentialsd Overview}
+\label{fig:credsd}
+\end{figure}
+
+This assumption, however, was wrong. Though the UI and consumers are abstracted through D-Bus, the providers were directly specified and implemented in the credentials source code. Additional Rust code was required to implement the TPM provider. We minimized TPM-specific code in \texttt{credentialsd} by again abstracting out the actual TPM interaction over a D-Bus service. Additional code changes were necessary throughout \texttt{credentialsd} to include the new provider. We did not implement the full suite of possible states for this provider, and instead implemented what was necessary for the minimum viable product. For example, we assumed that the use of a credential provided by the TPM would always require a PIN, which is true in our specific construction, but perhaps not generally true; such assumptions were baked into the code.
+
+The last important point is to restrict all other applications from accessing the TPM; we reserve sole use of the TPM. Prior research such as ~\cite{shakevsky2022trust} showed that leaving TPM access too broad invites attacks.
+
+
+\subsection{Passkey-backed logon}
+
+\paragraph{PAM Module}
+In Linux systems, Pluggable Authentication Modules (PAM) handle the
+authentication process. Every service that requires a login, such as
+\texttt{login}, \texttt{sudo}, or GDM, has its own PAM configuration file in
+\texttt{/etc/pam.d/}. To incorporate our passkey logon, we modified the PAM
+configuration file for user login (\texttt{/etc/pam.d/login}) by adding a line
+with the \texttt{sufficient} control flag (e.g.,\
+\texttt{auth sufficient pam\_exec.so ...}) just above the regular password
+check (\texttt{@include common-auth}). As a result, PAM calls our script
+\texttt{credsd\_pam.py}, which links PAM with credentialsd, and the user is
+first prompted to enter a PIN for TPM signing instead of a password. If this
+check succeeds, the user is logged in directly. Otherwise, instead of being
+locked out, the user falls back to the usual password prompt.
+
+\paragraph{WebAuthn Relying Party}
+We use \texttt{credentialsd} as the interface to our credential provider. credentialsd
+uses a WebAuthn-style API, so when PAM calls \texttt{credsd\_pam.py}, the
+script itself must act as a WebAuthn relying party (RP). In a usual
+credentialsd use case, a web browser is the client and a website is the RP.
+In our OS login, however, the PAM helper is the RP. We use a Python WebAuthn
+library for the protocol work. As there is no real website, our script fills
+in a dummy origin and RP ID, and then sends the standard WebAuthn request to
+credentialsd over D-Bus. \texttt{credentialsd} forwards the request to the TPM provider
+for signing. Login takes four steps:
+\begin{enumerate}
+  \item The helper makes a fresh random challenge.
+  \item The helper sends the challenge to \texttt{credentialsd} in a WebAuthn request.
+  \item The TPM provider signs the challenge with the user's logon credential,
+        and \texttt{credentialsd} returns the response.
+  \item The helper checks the response: the challenge, the origin, the RP ID
+        hash, the user-verification flag, the credential ID, and the signature
+        against the stored public key.
+\end{enumerate}
+
+\paragraph{Restricting the logon credential}
+Many programs can ask \texttt{credentialsd} to start a WebAuthn flow. The logon
+credential must not be available to all of them. The challenge-response design
+already prevents an attacker from replaying an old response because each
+login uses a new challenge. However, a malicious program could still ask the user
+to approve a request for the logon credential. This is why we allow only
+\texttt{credsd\_pam.py} to use the logon credential. We implement this
+restriction as a patch to credentialsd.
+
+% TODO(zeke): add the exact way the TPM key hierarchy is constructed, how enrollment happens, and how a PIN authorization happens
+% TODO: talk about how you implemented the low level TPM interface in methodology, add a diagram for the control flow
+\subsection{TPM Provisioning} In order to store credentials on the TPM and require a PIN to authorize a signing operation, we need to provision the TPM and store certain credential files on the filesystem.
+
+Following prior work \cite{culnane2021virtualctap2webauthn}, we
+structured our implementation
+as in
+Figure \ref{fig:tpm_provisioning}.
+\begin{figure}
+    \centering
+    \begin{tikzpicture}[
+          box/.style={draw, rounded corners, thick, align=center,
+              font=\scriptsize, text width=2.15cm, inner sep=2.5pt},
+          arr/.style={-{Latex[length=2mm]}, thick},
+          dasharr/.style={-{Latex[length=2mm]}, thick, dashed}
+          ]
+          \node[box] (owner) {Owner hierarchy};
+          \node[box, below=5mm of owner] (srk)
+          {SRK\\ECC P-256\\deterministic \(\cdot\) \texttt{noDA}};
+          \node[box, below left=7mm and -1mm of srk] (key)
+          {passkey key\\ECC P-256, sign-only\\\texttt{fixedTPM | fixedParent}};
+          \node[box, below right=7mm and -1mm of srk] (pin)
+          {PIN verifier\\TPM NV index\\\texttt{authValue = PIN}\\DA protected};
+
+          \draw[arr] (owner) -- (srk);
+          \draw[arr] (srk.south) -- ++(0,-0.2) -| (key.north);
+          \draw[arr] (srk.south) -- ++(0,-0.2) -| (pin.north);
+          \draw[dasharr] (key.east) -- node[above, font=\scriptsize] {PolicyNV} (pin.west);
+        \end{tikzpicture}
+
+    \caption{TPM Provisioning Flow}
+    \label{fig:tpm_provisioning}
+\end{figure}
+
+The provisioning flow is:
+\begin{enumerate}
+    \item Set a random 32-byte \texttt{lockoutAuth} with \texttt{HierarchyChangeAuth} and save it in the state directory.
+    \item Set the dictionary-attack parameters with \texttt{DictionaryAttackParameters}.
+    \item Define the PIN NV index.
+    \item Write random bytes to the index and record the index handle and those bytes in \texttt{pin.nv}.
+\end{enumerate}
+The state directory then holds \texttt{lockout.auth}, \texttt{pin.nv}, and for each passkey, a public blob and a private blob.
+To enroll a passkey, we open a policy session and run \texttt{PolicyNV} against the PIN
+index. The command authorizes with the PIN and asks the TPM to compare the index
+contents, at offset 0, with the bytes in \texttt{pin.nv} for equality. We read the
+resulting policy digest with \texttt{PolicyGetDigest} and pass it as the
+\texttt{authPolicy} of a new key created with \texttt{Create} under the SRK. A wrong guess increments the lockout counter. We export the public key in PEM format, and
+WebAuthn verifies signatures against it.
+
+The PIN is the \texttt{authValue} of an NV index. The index holds 32 random bytes,
+written once at provisioning. Its attributes allow owner read and write and
+\texttt{authValue} read and write, and \texttt{TPMA\_NV\_NO\_DA} is clear, so failed
+authorizations count toward the dictionary-attack lockout. We initially elected to seal
+the PIN in a blob under the SRK, but later decided against it because a sealed blob stays valid after
+the PIN changes, so a copy of an old blob could be replayed.
+Instead, to change the PIN, we first prove the old one with an authenticated
+\texttt{NV\_Read} of the index. We then run \texttt{NV\_ChangeAuth} under the index's
+administrative policy session to set the new \texttt{authValue}. Existing passkeys keep
+working, and the old PIN stops working.
+
+We followed the TCG TPM 2.0 Library Specification \cite{tpm2spec}. Part 1 (Architecture) defines the hierarchies, authorization sessions, policy model, NV indices and dictionary-attack protection that our design relies on. Part 2 (Structures) defines the object and NV attributes we set (\texttt{TPMA\_OBJECT} and \texttt{TPMA\_NV}). Part 3 (Commands) defines the behavior of commands we use.
+
+We talk to the TPM through the Enhanced System API (ESAPI) \cite{tcgesapi}, using the \texttt{tpm2-pytss} Python bindings \cite{pytss}.
+
+
+\noindent Finally, these components can be combined into an end-to-end solution. We expect the results of (1) to answer \textbf{RQ1}. The combination of (2) and (4) is expected to answer \textbf{RQ2}, while the results of (3) are expected to answer \textbf{RQ3}.
+Our work is available at \href{https://github.com/zkeulr/ECE50877}{https://github.com/zkeulr/ECE50877}.
